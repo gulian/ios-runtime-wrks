@@ -1,0 +1,128 @@
+"""The capture loop: wait for the app to say a step is on screen, take the screenshot, tell the app to go on.
+
+The app drives itself. For step N it writes a small JSON file (`ready-NNN.json` by default) into its own data
+container once the screen has settled, then waits for the acknowledgement file (`ack-NNN`) before moving on.
+When it has nothing left it writes `done.json`. See docs/protocol.md.
+
+The loop knows nothing about simctl: it gets a `screenshot(path) -> bool` callable, which keeps it testable
+without a Mac.
+"""
+import json
+import os
+import re
+import struct
+import time
+
+SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def png_size(path):
+    """(width, height) of a PNG file, or (0, 0) if it is not a complete PNG header."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return (0, 0)
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n":
+        return (0, 0)
+    return struct.unpack(">II", head[16:24])
+
+
+def needs_rotation(info, keys, size):
+    """Degrees to rotate a screenshot so it follows a landscape interface, or 0.
+
+    Some displays are captured in their native portrait orientation even when the interface is in landscape.
+    The app reports its window size (and optionally UIInterfaceOrientation: 3 landscape right, 4 landscape left).
+    """
+    try:
+        w, h = float(info.get(keys["width"], 0)), float(info.get(keys["height"], 0))
+    except (TypeError, ValueError):
+        return 0
+    if not (w > h > 0 and 0 < size[0] < size[1]):
+        return 0
+    return {3: 90, 4: 270}.get(info.get(keys["orientation"]), 90)
+
+
+def _read_json(path):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {"value": v}
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def capture_session(name, signal_dir, out_dir, screenshot, manifest, rotate=None, report=print,
+                    clock=time.time, sleep=time.sleep):
+    """Run the loop for one session. Returns {"session", "seconds", "done", "steps": [...]}.
+
+    A step whose signal does not come within two timeouts is recorded as missing and the loop goes on;
+    after `max_missing` in a row the session is abandoned. A screenshot is attempted up to three times.
+    """
+    signals, keys = manifest["signals"], manifest["info_keys"]
+    os.makedirs(os.path.join(out_dir, name), exist_ok=True)
+    started = previous = clock()
+    steps, done, missing, n = [], None, 0, 0
+    done_path = os.path.join(signal_dir, signals["done"])
+
+    while n < manifest["max_steps"]:
+        ready_path = os.path.join(signal_dir, signals["ready"].format(n=n))
+        for _ in range(2):
+            limit = clock() + manifest["step_timeout"]
+            while not os.path.exists(ready_path) and not os.path.exists(done_path) and clock() < limit:
+                sleep(0.04)
+            if os.path.exists(ready_path) or os.path.exists(done_path):
+                break
+        if not os.path.exists(ready_path):
+            if os.path.exists(done_path):
+                done = _read_json(done_path) or {}
+                break
+            missing += 1
+            steps.append({"n": n, "session": name, "id": None, "file": None, "error": "no signal"})
+            report(f"{name} {n:03d}: no signal, moving on")
+            if missing >= manifest["max_missing"]:
+                done = {"error": f"{missing} steps in a row without a signal"}
+                break
+            n += 1
+            continue
+        missing = 0
+        info = None
+        for _ in range(25):           # the app may still be writing the file
+            info = _read_json(ready_path)
+            if info is not None:
+                break
+            sleep(0.04)
+        info = info or {}
+        step_id = SAFE.sub("-", str(info.get(keys["id"], "step"))).strip("-") or "step"
+        rel = f"{name}/{n:03d}-{step_id}.png"
+        path = os.path.join(out_dir, rel)
+        t, ok = clock(), False
+        for _ in range(3):
+            if os.path.exists(path):
+                os.remove(path)
+            screenshot(path)
+            if png_size(path) != (0, 0):
+                ok = True
+                break
+        shot = clock() - t
+        with open(os.path.join(signal_dir, signals["ack"].format(n=n)), "w"):
+            pass
+        if ok and rotate:
+            degrees = needs_rotation(info, keys, png_size(path))
+            if degrees:
+                rotate(path, degrees)
+        steps.append({"n": n, "session": name, "id": step_id, "file": rel if ok else None,
+                      "seconds": round(clock() - previous, 2), "capture_seconds": round(shot, 2), "info": info,
+                      **({} if ok else {"error": "screenshot failed"})})
+        report(f"{name} {n:03d}: " + ("captured" if ok else "SCREENSHOT FAILED") + f" in {shot:.1f} s")
+        previous = clock()
+        n += 1
+    else:
+        done = {"error": f"stopped after {manifest['max_steps']} steps"}
+    return {"session": name, "seconds": round(clock() - started, 1), "done": done, "steps": steps}
+
+
+def session_ok(result):
+    """A session succeeded if the app finished cleanly and every step it announced has its screenshot."""
+    done = result.get("done")
+    return bool(result["steps"]) and done is not None and "error" not in done and all(s.get("file") for s in result["steps"])

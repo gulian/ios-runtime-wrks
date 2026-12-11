@@ -1,0 +1,7 @@
+{
+  "app": "Demo.app",
+  "device": ["iPhone 17", "iPhone 16", "iPhone 15"],
+  "sessions": [{ "name": "main" }],
+  "env": { "IRW_SESSION": "{session}" },
+  "logs": ["process == \"Demo\" AND messageType >= 16"]
+}

@@ -1,0 +1,6 @@
+ios-runtime-wrks
+Copyright 2026 gulian
+
+This product includes software derived from serve-sim
+(https://github.com/EvanBacon/serve-sim), licensed under the Apache License,
+Version 2.0: irw/hinge.m is adapted from packages/serve-sim/Sources/SimDuoHID/main.m.

@@ -1,0 +1,91 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: python3 -W error -m unittest discover -s tests -t . -v
+      - name: Shell scripts
+        run: shellcheck demo/build.sh
+      - name: The demo manifest is valid
+        run: |
+          mkdir -p /tmp/payload/Demo.app && cp demo/manifest.json /tmp/payload/
+          python3 -m irw check /tmp/payload
+
+  # The whole thing, end to end: build the demo app, run it in a simulator, check the screenshots,
+  # and seal the results the way a private run would.
+  demo:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests again, with the LibreSSL that macOS ships
+        run: python3 -W error -m unittest discover -s tests -t . -v
+      - name: Build the demo payload
+        run: demo/build.sh "$RUNNER_TEMP/payload"
+      - name: Run it
+        run: python3 -m irw run "$RUNNER_TEMP/payload" "$RUNNER_TEMP/results"
+      - name: Three screenshots, as announced
+        run: |
+          python3 - "$RUNNER_TEMP/results" <<'PY'
+          import json, os, sys
+          out = sys.argv[1]
+          index = json.load(open(os.path.join(out, "index.json")))
+          files = [s["file"] for s in index["steps"]]
+          assert files == ["main/000-welcome.png", "main/001-list.png", "main/002-detail.png"], files
+          assert all(os.path.getsize(os.path.join(out, f)) > 10_000 for f in files)
+          assert index["sessions"]["main"]["done"] == {"steps": 3}, index["sessions"]
+          print("ok:", files)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: demo-screenshots
+          path: ${{ runner.temp }}/results/
+          retention-days: 7
+      - name: Same run, sealed
+        run: |
+          python3 -m irw keygen "$RUNNER_TEMP/private.pem" "$RUNNER_TEMP/payload/recipient.pem"
+          python3 - "$RUNNER_TEMP/payload/manifest.json" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          m.update(encrypt_to="recipient.pem", quiet=True)
+          json.dump(m, open(sys.argv[1], "w"))
+          PY
+          python3 -m irw run "$RUNNER_TEMP/payload" "$RUNNER_TEMP/sealed"
+          ls "$RUNNER_TEMP/sealed"
+          test "$(ls "$RUNNER_TEMP/sealed" | sort | tr '\n' ' ')" = "results.key results.mac results.tar.enc "
+          mkdir "$RUNNER_TEMP/handover" && cp -R "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/private.pem" "$RUNNER_TEMP/handover/"
+      # a throwaway key, generated above for this test only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-sealed
+          path: ${{ runner.temp }}/handover/
+          retention-days: 1
+
+  # Results sealed on macOS (LibreSSL) must open on Linux (OpenSSL): that is the real path.
+  open:
+    needs: demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: demo-sealed
+          path: handover
+      - name: Open the sealed results
+        run: |
+          python3 -m irw open handover/sealed opened --key handover/private.pem
+          test -s opened/index.json
+          test "$(ls opened/main | wc -l)" -eq 3
+          ls -R opened | head -20

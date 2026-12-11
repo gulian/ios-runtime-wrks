@@ -1,0 +1,295 @@
+"""The Mac side: boot simulators, install the app, run every session, collect screenshots and logs.
+
+Needs Xcode's command line tools and nothing else (the system Python is enough).
+"""
+import glob
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+
+from . import capture, crypto
+from .manifest import load
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def sh(*args, timeout=120, env=None, check=False):
+    try:
+        r = subprocess.run(list(args), capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess(list(args), 124, "", f"timed out after {timeout} s")
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(args[:4])} failed ({r.returncode}): {(r.stderr or r.stdout).strip()[-400:]}")
+    return r
+
+
+def join_parts(payload):
+    """Files split to fit a git host's size limit come as name.part-000, name.part-001…: put them back together."""
+    firsts = sorted(glob.glob(os.path.join(payload, "**", "*.part-000"), recursive=True))
+    for first in firsts:
+        target = first[: -len(".part-000")]
+        parts = sorted(glob.glob(glob.escape(target) + ".part-[0-9][0-9][0-9]"))
+        with open(target, "wb") as out:
+            for p in parts:
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, out, 8 << 20)
+                os.remove(p)
+
+
+def select_xcode():
+    def version(path):
+        return [int(n) for n in re.findall(r"\d+", os.path.basename(path))]
+    found = [p for p in glob.glob("/Applications/Xcode_*.app") if re.fullmatch(r".*/Xcode_[0-9.]+\.app", p)]
+    if found:
+        sh("sudo", "xcode-select", "-s", max(found, key=version), check=True)
+
+
+def choose_device(wanted, runtime):
+    """(device type identifier, runtime identifier) for the first wanted device the chosen runtime supports."""
+    data = json.loads(sh("xcrun", "simctl", "list", "-j", "devicetypes", "runtimes", check=True).stdout)
+
+    def version(r):
+        return [int(n) for n in r["version"].split(".")]
+    runtimes = [r for r in data["runtimes"] if r.get("platform", "iOS") == "iOS" and r.get("isAvailable")]
+    if runtime != "latest":
+        runtimes = [r for r in runtimes if r["version"] == runtime or r["version"].startswith(runtime + ".")]
+    if not runtimes:
+        raise RuntimeError(f"no available iOS runtime matches {runtime!r}")
+    for name in wanted:
+        hits = [(r, t) for r in runtimes for t in r.get("supportedDeviceTypes", []) if t["name"] == name]
+        if hits:
+            r, t = max(hits, key=lambda c: version(c[0]))
+            return name, t["identifier"], r["identifier"], r["version"]
+    raise RuntimeError("none of the requested devices exists on this runner: " + ", ".join(wanted))
+
+
+def boot(udid, status_bar):
+    sh("xcrun", "simctl", "boot", udid, check=True)
+    sh("xcrun", "simctl", "bootstatus", udid, "-b", timeout=600, check=True)
+    # the keyboard's "slide to type" tip would otherwise cover the first text field
+    sh("xcrun", "simctl", "spawn", udid, "defaults", "write", "com.apple.Preferences", "DidShowContinuousPathIntroduction", "-bool", "true")
+    if status_bar:    # a frozen status bar keeps two sets of screenshots comparable
+        sh("xcrun", "simctl", "status_bar", udid, "override", "--time", "9:41", "--batteryState", "charged",
+           "--batteryLevel", "100", "--wifiBars", "3", "--cellularMode", "notSupported")
+
+
+def unpack_app(payload, rel, work):
+    """Return the path of the .app, copied or extracted into the work directory."""
+    src, dest = os.path.join(payload, rel), os.path.join(work, "app")
+    os.makedirs(dest)
+    if os.path.isdir(src):
+        target = os.path.join(dest, os.path.basename(src.rstrip("/")))
+        shutil.copytree(src, target, symlinks=True)
+    elif src.endswith(".zip"):
+        sh("ditto", "-x", "-k", src, dest, timeout=600, check=True)
+    else:
+        sh("tar", "-xf", src, "-C", dest, timeout=600, check=True)
+    apps = sorted(glob.glob(os.path.join(dest, "*.app")) + glob.glob(os.path.join(dest, "*", "*.app")))
+    if len(apps) != 1:
+        raise RuntimeError(f"app: expected exactly one .app, found {len(apps)}")
+    return apps[0]
+
+
+def resign(app):
+    """Ad hoc signature without entitlements: enough for the Simulator, whatever the app was built with."""
+    for nested in sorted(glob.glob(os.path.join(app, "*.bundle")) + glob.glob(os.path.join(app, "Frameworks", "*"))):
+        sh("codesign", "--force", "--sign", "-", "--timestamp=none", nested, timeout=600, check=True)
+    sh("codesign", "--force", "--sign", "-", "--timestamp=none", app, timeout=600, check=True)
+
+
+def build_hinge(work):
+    out = os.path.join(work, "hinge")
+    sh("xcrun", "--sdk", "iphonesimulator", "clang", "-arch", "arm64", "-mios-simulator-version-min=15.0", "-fobjc-arc",
+       "-framework", "Foundation", "-Wl,-adhoc_codesign", "-o", out, os.path.join(HERE, "hinge.m"), timeout=300, check=True)
+    return out
+
+
+class Run:
+    def __init__(self, payload, out):
+        self.payload, self.public_out = payload, out
+        os.makedirs(out, exist_ok=True)
+        join_parts(payload)
+        self.m = load(payload)
+        self.work = tempfile.mkdtemp(prefix="irw-")
+        # when results are sealed, nothing readable is ever written to the uploaded directory
+        self.out = os.path.join(self.work, "out") if self.m["encrypt_to"] else out
+        os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
+        self.lock = threading.Lock()
+        self.timings = {}
+
+    def log(self, text, public=False):
+        """Everything goes to the run log file; the console only gets it unless the run is quiet."""
+        with self.lock:
+            with open(os.path.join(self.out, "logs", "runner.txt"), "a") as f:
+                f.write(text + "\n")
+            if public or not self.m["quiet"]:
+                print(text, flush=True)
+
+    def timed(self, name, start):
+        self.timings[name] = round(time.time() - start, 1)
+        self.log(f"{name}: {self.timings[name]} s", public=True)
+
+    def parallel(self, jobs):
+        """Run {name: callable} in threads; re-raise the first failure."""
+        errors, threads = {}, []
+
+        def wrap(name, fn):
+            try:
+                fn()
+            except Exception:
+                errors[name] = traceback.format_exc()
+        for name, fn in jobs.items():
+            t = threading.Thread(target=wrap, args=(name, fn))
+            t.start()
+            threads.append(t)
+        for t in threads:
+            t.join()
+        for name, tb in errors.items():
+            self.log(f"{name} failed:\n{tb}")
+        if errors:
+            raise RuntimeError("failed: " + ", ".join(sorted(errors)))
+
+    def prepare(self):
+        m, t = self.m, time.time()
+        if m["xcode"] == "latest":
+            select_xcode()
+        self.log(sh("xcodebuild", "-version").stdout.strip().replace("\n", ", ") + ", " + sh("uname", "-m").stdout.strip())
+        name, dtype, runtime, version = choose_device(m["device"], m["runtime"])
+        self.log(f"device: {name}, iOS {version}")
+        self.udids = {}
+        for s in m["sessions"]:
+            self.udids[s["name"]] = sh("xcrun", "simctl", "create", "irw-" + s["name"], dtype, runtime, check=True).stdout.strip()
+        jobs = {"boot " + n: (lambda u=u: boot(u, m["status_bar"])) for n, u in self.udids.items()}
+        if any(s["hinge"] for s in m["sessions"]):
+            jobs["hinge"] = lambda: setattr(self, "hinge", build_hinge(self.work))
+
+        def app():
+            self.app = unpack_app(self.payload, m["app"], self.work)
+            for o in m["overlays"]:
+                into = os.path.join(self.app, o["into"])
+                os.makedirs(into, exist_ok=True)
+                cmd = ["tar", "-xf", os.path.join(self.payload, o["archive"]), "-C", into]
+                if o["strip"]:
+                    cmd += ["--strip-components", str(o["strip"])]
+                if o["member"]:
+                    cmd.append(o["member"])
+                sh(*cmd, timeout=900, check=True)
+            if m["resign"]:
+                resign(self.app)
+            with open(os.path.join(self.app, "Info.plist"), "rb") as f:
+                info = plistlib.load(f)
+            self.bundle_id, self.executable = info["CFBundleIdentifier"], info.get("CFBundleExecutable", "")
+        jobs["app"] = app
+        self.parallel(jobs)
+        self.timed("prepare", t)
+        t = time.time()
+        self.parallel({"install " + n: (lambda u=u: sh("xcrun", "simctl", "install", u, self.app, timeout=900, check=True))
+                       for n, u in self.udids.items()})
+        self.timed("install", t)
+
+    def session(self, s):
+        m, udid = self.m, self.udids[s["name"]]
+        data = sh("xcrun", "simctl", "get_app_container", udid, self.bundle_id, "data", check=True).stdout.strip()
+        signal_dir = os.path.join(data, m["signals"]["dir"])
+        shutil.rmtree(signal_dir, ignore_errors=True)
+        os.makedirs(signal_dir)
+        for e in m["seed"]:
+            dest = os.path.join(data, e["to"])
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(os.path.join(self.payload, e["from"]), dest)
+        hinge = None
+        if s["hinge"]:
+            # the helper has to stay alive for as long as the device should hold its posture
+            hinge = subprocess.Popen(["xcrun", "simctl", "spawn", udid, self.hinge], stdin=subprocess.PIPE, text=True,
+                                     stdout=open(os.path.join(self.out, "logs", f"hinge-{s['name']}.txt"), "w"), stderr=subprocess.STDOUT)
+            for command in s["hinge"]:
+                hinge.stdin.write(command + "\n")
+                hinge.stdin.flush()
+            time.sleep(2)
+        env = dict(os.environ)
+        for k, v in {**m["env"], **s["env"]}.items():
+            env["SIMCTL_CHILD_" + k] = v.replace("{session}", s["name"])
+        option = ["--mask=black"] + (["--display=" + s["display"]] if s["display"] else [])
+        r = sh("xcrun", "simctl", "launch", udid, self.bundle_id, env=env)
+        self.log(f"{s['name']}: launch {(r.stdout or r.stderr).strip()}")
+        try:
+            result = capture.capture_session(
+                s["name"], signal_dir, self.out,
+                screenshot=lambda path: sh("xcrun", "simctl", "io", udid, "screenshot", *option, path, timeout=90),
+                manifest=m, rotate=(lambda path, deg: sh("sips", "-r", str(deg), path)) if s["upright"] else None,
+                report=self.log)
+        finally:
+            sh("xcrun", "simctl", "terminate", udid, self.bundle_id)
+            if hinge:
+                hinge.stdin.close()
+                hinge.terminate()
+        self.results[s["name"]] = result
+
+    def sessions(self):
+        t = time.time()
+        self.results = {}
+        try:
+            self.parallel({s["name"]: (lambda s=s: self.session(s)) for s in self.m["sessions"]})
+        finally:
+            self.timed("sessions", t)
+
+    def collect(self):
+        for name, udid in getattr(self, "udids", {}).items():
+            for i, predicate in enumerate(self.m["logs"]):
+                r = sh("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "60m", "--style", "compact", "--predicate", predicate, timeout=300)
+                with open(os.path.join(self.out, "logs", f"app-{name}-{i}.txt"), "w") as f:
+                    f.write(r.stdout or r.stderr)
+        executable = getattr(self, "executable", "")
+        if executable:
+            for crash in glob.glob(os.path.expanduser(f"~/Library/Logs/DiagnosticReports/{glob.escape(executable)}*")):
+                shutil.copy(crash, os.path.join(self.out, "logs"))
+        results = getattr(self, "results", {})
+        steps = [step for s in self.m["sessions"] for step in results.get(s["name"], {}).get("steps", [])]
+        index = {
+            "run": os.environ.get("GITHUB_RUN_ID"), "timings": self.timings,
+            "sessions": {n: {"seconds": r["seconds"], "done": r["done"], "steps": len(r["steps"]),
+                             "captured": sum(1 for s in r["steps"] if s.get("file"))} for n, r in results.items()},
+            "steps": steps,
+        }
+        with open(os.path.join(self.out, "index.json"), "w") as f:
+            json.dump(index, f, ensure_ascii=False, indent=1)
+        ok = len(results) == len(self.m["sessions"]) and all(capture.session_ok(r) for r in results.values())
+        summary = ", ".join(f"{n}: {v['captured']}/{v['steps']}" for n, v in index["sessions"].items()) or "no session ran"
+        self.log(f"captured {summary}", public=True)
+        return ok
+
+    def finish(self):
+        if self.m["encrypt_to"]:
+            crypto.seal(self.out, os.path.join(self.payload, self.m["encrypt_to"]), self.public_out)
+            self.log("results sealed", public=True)
+        sh("xcrun", "simctl", "shutdown", "all")
+        shutil.rmtree(self.work, ignore_errors=True)
+
+
+def run(payload, out):
+    try:
+        r = Run(payload, out)
+    except Exception as e:
+        print(f"cannot start: {e}", file=sys.stderr)
+        return 2
+    ok = False
+    try:
+        r.prepare()
+        r.sessions()
+    except Exception as e:
+        r.log("stopped: " + (traceback.format_exc() if not r.m["quiet"] else type(e).__name__), public=True)
+        r.log(traceback.format_exc())
+    finally:
+        try:
+            ok = r.collect()
+        finally:
+            r.finish()
+    return 0 if ok else 1

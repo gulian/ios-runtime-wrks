@@ -1,0 +1,77 @@
+"""Command line: `python3 -m irw <command>`."""
+import argparse
+import os
+import sys
+
+from . import __version__, client, crypto
+from .manifest import ManifestError, load
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="irw", description="Run an iOS app in the Simulator on a CI Mac and bring back screenshots.")
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    c = sub.add_parser("check", help="validate a payload directory")
+    c.add_argument("payload")
+
+    c = sub.add_parser("run", help="[on a Mac] run a payload and write results")
+    c.add_argument("payload")
+    c.add_argument("out")
+
+    c = sub.add_parser("fetch", help="[on the runner] clone the payload named by PAYLOAD_REPO and PAYLOAD_REF")
+    c.add_argument("dest")
+
+    c = sub.add_parser("keygen", help="create the key pair that seals and opens results")
+    c.add_argument("private")
+    c.add_argument("public")
+
+    c = sub.add_parser("open", help="decrypt sealed results")
+    c.add_argument("sealed")
+    c.add_argument("out")
+    c.add_argument("--key", required=True)
+
+    c = sub.add_parser("layer", help="push a directory of large, rarely changing files as a reusable layer")
+    c.add_argument("directory")
+    c.add_argument("--remote", required=True, help="git URL of the payload repository")
+    c.add_argument("--name", required=True, help="branch name of the layer")
+
+    c = sub.add_parser("submit", help="run a payload on GitHub Actions and download its results")
+    c.add_argument("payload")
+    c.add_argument("--repo", required=True, help="owner/name of the repository holding this workflow")
+    c.add_argument("--remote", required=True, help="git URL of the payload repository")
+    c.add_argument("--out", required=True, help="empty directory that receives the results")
+    c.add_argument("--key", help="private key, when the payload seals its results")
+    c.add_argument("--runs-on", default="macos-latest", help="runner label (default: macos-latest)")
+    c.add_argument("--keep-artifact", action="store_true", help="leave the artifact on GitHub after downloading it")
+
+    a = p.parse_args(argv)
+    try:
+        if a.command == "check":
+            m = load(a.payload)
+            print(f"ok: {len(m['sessions'])} session(s), device {' or '.join(m['device'])}")
+        elif a.command == "run":
+            from . import runner
+            return runner.run(a.payload, a.out)
+        elif a.command == "fetch":
+            remote, ref = os.environ.get("PAYLOAD_REPO"), os.environ.get("PAYLOAD_REF")
+            if not remote or not ref:
+                print("PAYLOAD_REPO and PAYLOAD_REF must be set", file=sys.stderr)
+                return 2
+            client.fetch(a.dest, remote, ref, os.environ.get("PAYLOAD_SSH_KEY"))
+        elif a.command == "keygen":
+            crypto.keygen(a.private, a.public)
+            print(f"private key: {a.private} (keep it), public key: {a.public} (ship it in the payload)")
+        elif a.command == "open":
+            crypto.unseal(a.sealed, a.key, a.out)
+        elif a.command == "layer":
+            client.push_branch(a.directory, a.remote, a.name)
+            print(f"layer pushed as {a.name}")
+        elif a.command == "submit":
+            conclusion = client.submit(a.payload, a.repo, a.remote, a.out, private_key=a.key, runs_on=a.runs_on,
+                                       keep_artifact=a.keep_artifact)
+            return 0 if conclusion == "success" else 1
+    except (ManifestError, client.ClientError, crypto.CryptoError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0

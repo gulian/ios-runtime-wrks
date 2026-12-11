@@ -1,0 +1,52 @@
+# Setting up your fork
+
+The `ci` workflow needs nothing. The `run` workflow, the one that runs your own app, needs to know where
+payloads come from.
+
+## 1. A payload repository
+
+Any git repository the runner can read over SSH. Make it private if the app is. It only ever holds
+throwaway branches (`run/…`, deleted after each run) and the layers you push.
+
+```sh
+gh repo create you/payloads --private
+```
+
+## 2. A deploy key
+
+A read-only key that gives the workflow access to that repository and nothing else.
+
+```sh
+ssh-keygen -t ed25519 -N "" -C "ios-runtime-wrks" -f ./payload-key
+gh repo deploy-key add ./payload-key.pub -R you/payloads --title "ios-runtime-wrks"
+```
+
+## 3. Two secrets on the fork
+
+```sh
+gh secret set PAYLOAD_REPO -R you/ios-runtime-wrks --body "git@github.com:you/payloads.git"
+gh secret set PAYLOAD_SSH_KEY -R you/ios-runtime-wrks < ./payload-key
+rm ./payload-key ./payload-key.pub
+```
+
+## 4. A sealing key, if the screenshots are not for everyone
+
+```sh
+mkdir -p ~/.config/irw
+python3 -m irw keygen ~/.config/irw/private.pem ./payload/recipient.pem
+```
+
+Add `"encrypt_to": "recipient.pem"` and `"quiet": true` to the manifest, and pass
+`--key ~/.config/irw/private.pem` to `submit`.
+
+## Which runner
+
+`submit --runs-on <label>` picks the runner image, and with it the Xcode and simulators available.
+`macos-latest` is the default. GitHub lists the labels in
+[its documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job).
+
+## What ends up public
+
+Keep in mind that the fork's Actions tab is public: run times, the names of the throwaway branches and the
+log lines are visible to anyone. With `quiet` the log has timings and counts only. Pull requests from other
+forks never see your secrets, and only people with write access to your fork can start `run`.

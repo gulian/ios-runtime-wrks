@@ -1,0 +1,85 @@
+# The payload
+
+A payload is a directory: the app, a `manifest.json`, and whatever files the app needs to start in a known
+state. `python3 -m irw check <dir>` validates it.
+
+```
+payload/
+  manifest.json
+  MyApp.app/            or MyApp.tar.gz, MyApp.zip
+  save.json             anything the manifest refers to
+  recipient.pem
+```
+
+## `manifest.json`
+
+Only `app` is required.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `app` | | Path to the `.app` directory, or to a `.tar.gz` / `.zip` holding exactly one. |
+| `device` | `["iPhone 17", "iPhone 16", "iPhone 15"]` | Simulator device type name, or a list tried in order. |
+| `runtime` | `"latest"` | iOS version, such as `"18.2"`. |
+| `xcode` | `"default"` | `"latest"` selects the highest `/Applications/Xcode_*.app` on the runner. |
+| `sessions` | one, named `main` | See below. They run at the same time, each in its own simulator. |
+| `env` | `{}` | Environment variables for the app. `{session}` in a value becomes the session's name. |
+| `seed` | `[]` | `{ "from": "save.json", "to": "Library/Application Support/save.json" }`: copy a payload file into the app's data container before launch. |
+| `overlays` | `[]` | `{ "archive": "media.tar", "into": "Assets.bundle", "member": "media", "strip": 1 }`: unpack a tar into the app bundle before it is installed. For large resources you would rather not rebuild into the app every time. |
+| `layers` | `[]` | Branches of the payload repository whose files are added to the payload. See below. |
+| `resign` | `false` | Re-sign the app ad hoc, without entitlements. Needed for apps not built by Xcode for the Simulator, or carrying entitlements the Simulator's host refuses. |
+| `status_bar` | `true` | Freeze the status bar at 9:41 with full battery, so runs compare cleanly. |
+| `logs` | `[]` | `log show` predicates; each one is saved for each session. |
+| `signals`, `info_keys` | | Rename the protocol's files and keys. See [protocol.md](protocol.md). |
+| `step_timeout` | `90` | Seconds to wait for a step, twice, before calling it missing. |
+| `max_missing` | `3` | Missing steps in a row before a session is abandoned. |
+| `max_steps` | `500` | Hard stop. |
+| `encrypt_to` | | Path to an RSA public key (PEM). Results are sealed to it. |
+| `quiet` | `false` | With `encrypt_to`: print only timings and counts to the public log. |
+
+### Sessions
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Also the directory the screenshots go to. |
+| `env` | Added to the top-level `env` for this session. |
+| `display` | A `simctl io` display name, such as `primary-1` for the inner screen of a foldable. |
+| `hinge` | Commands for the hinge helper, sent before launch: `angle 130`, `sweep 0 180 800`, `orientation 3`. |
+| `upright` | Rotate screenshots that come out portrait while the app reports a landscape window. |
+
+### Layers
+
+A payload goes through git, and some resources are big and rarely change. Push them once as a layer:
+
+```sh
+python3 -m irw layer ./media --remote git@github.com:you/payloads.git --name media-2026-01
+```
+
+then name the branch in `"layers": ["media-2026-01"]`. The runner adds the layer's files to the payload;
+a file the payload already has wins. Files over 90 MB are split on the way in and joined on the runner, so
+GitHub's 100 MB limit is not a concern.
+
+## Results
+
+```
+results/
+  index.json            every step of every session, with what the app reported
+  <session>/NNN-<id>.png
+  logs/runner.txt       what the runner did
+  logs/app-<session>-<i>.txt
+  logs/*.ips            crash reports of the app, if any
+```
+
+`index.json`:
+
+```json
+{
+  "timings": { "prepare": 41.2, "install": 6.0, "sessions": 71.9 },
+  "sessions": { "main": { "seconds": 70.3, "done": { "steps": 3 }, "steps": 3, "captured": 3 } },
+  "steps": [
+    { "n": 0, "session": "main", "id": "welcome", "file": "main/000-welcome.png",
+      "seconds": 1.4, "capture_seconds": 0.6, "info": { "id": "welcome", "title": "Welcome" } }
+  ]
+}
+```
+
+The run succeeds when every session finished without an error and every step has its screenshot.
