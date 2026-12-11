@@ -48,7 +48,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         if a.command == "check":
-            m = load(a.payload)
+            m = load(a.payload, layers_fetched=False)
             print(f"ok: {len(m['sessions'])} session(s), device {' or '.join(m['device'])}")
         elif a.command == "run":
             from . import runner

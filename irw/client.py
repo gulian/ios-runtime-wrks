@@ -79,7 +79,7 @@ def delete_branch(remote, branch):
 def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-latest", timeout=40 * 60,
            keep_artifact=False, report=print):
     """Run a payload and put its results in out_dir. Returns the run's conclusion ("success", "failure"…)."""
-    manifest = load(payload_dir)
+    manifest = load(payload_dir, layers_fetched=False)
     if manifest["encrypt_to"] and not private_key:
         raise ClientError("this payload seals its results: pass the private key that opens them")
     if os.path.exists(out_dir) and os.listdir(out_dir):

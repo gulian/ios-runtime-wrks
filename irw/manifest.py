@@ -152,7 +152,9 @@ def validate(raw):
     return m
 
 
-def load(payload_dir):
+def load(payload_dir, layers_fetched=True):
+    """Read and check a payload. Before its layers are fetched (on the caller's machine), a file that is not
+    there may still come from one of them: only the runner can tell."""
     path = os.path.join(payload_dir, "manifest.json")
     try:
         with open(path) as f:
@@ -165,5 +167,7 @@ def load(payload_dir):
     for label, rel in [("app", m["app"])] + [("seed", e["from"]) for e in m["seed"]] \
             + [("overlays", o["archive"]) for o in m["overlays"]] + ([("encrypt_to", m["encrypt_to"])] if m["encrypt_to"] else []):
         if not os.path.exists(os.path.join(payload_dir, rel)):
+            if m["layers"] and not layers_fetched and label != "encrypt_to":
+                continue
             raise ManifestError(f"{label}: {rel} is not in the payload")
     return m

@@ -70,6 +70,15 @@ class Load(unittest.TestCase):
             open(os.path.join(d, "save.json"), "w").close()
             self.assertEqual(load(d)["app"], "Demo.app")
 
+    def test_a_file_may_come_from_a_layer_until_layers_are_fetched(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "Demo.app"))
+            with open(os.path.join(d, "manifest.json"), "w") as f:
+                json.dump({"app": "Demo.app", "layers": ["media-1"], "overlays": [{"archive": "media.tar", "into": "A.bundle"}]}, f)
+            self.assertEqual(load(d, layers_fetched=False)["layers"], ["media-1"])
+            with self.assertRaisesRegex(ManifestError, "overlays: media.tar"):
+                load(d)
+
 
 if __name__ == "__main__":
     unittest.main()
