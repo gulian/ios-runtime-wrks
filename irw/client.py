@@ -77,7 +77,7 @@ def delete_branch(remote, branch):
 
 
 def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-latest", timeout=40 * 60,
-           keep_artifact=False, report=print):
+           keep_artifact=False, split=True, report=print):
     """Run a payload and put its results in out_dir. Returns the run's conclusion ("success", "failure"…)."""
     manifest = load(payload_dir, layers_fetched=False)
     if manifest["encrypt_to"] and not private_key:
@@ -88,7 +88,10 @@ def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-
     push_branch(payload_dir, remote, branch)
     report(f"payload pushed as {branch}")
     try:
-        _gh("workflow", "run", "run.yml", "-R", repo, "-f", f"ref={branch}", "-f", f"runs_on={runs_on}")
+        # one machine per session by default: two simulators side by side need more memory than a standard runner has
+        names = [s["name"] for s in manifest["sessions"]] if split and len(manifest["sessions"]) > 1 else ["all"]
+        _gh("workflow", "run", "run.yml", "-R", repo, "-f", f"ref={branch}", "-f", f"runs_on={runs_on}",
+            "-f", "sessions=" + json.dumps(names))
         run_id = None
         for _ in range(40):
             time.sleep(3)
@@ -116,20 +119,52 @@ def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-
         delete_branch(remote, branch)
 
     with tempfile.TemporaryDirectory() as tmp:
-        r = _run("gh", "run", "download", run_id, "-R", repo, "-n", "results", "-D", tmp, check=False)
-        if r.returncode != 0:
+        r = _run("gh", "run", "download", run_id, "-R", repo, "-D", tmp, check=False)
+        parts = sorted(d for d in os.listdir(tmp) if d.startswith("results-")) if r.returncode == 0 else []
+        if not parts:
             raise ClientError(f"run {run_id} ({conclusion}) left no results: {r.stderr.strip()[-200:]}")
-        os.makedirs(out_dir, exist_ok=True)
-        if manifest["encrypt_to"]:
-            crypto.unseal(tmp, private_key, out_dir)
-        else:
-            for name in os.listdir(tmp):
-                shutil.move(os.path.join(tmp, name), os.path.join(out_dir, name))
+        opened = []
+        for part in parts:
+            target = os.path.join(tmp, "opened-" + part)
+            if manifest["encrypt_to"]:
+                crypto.unseal(os.path.join(tmp, part), private_key, target)
+            else:
+                os.rename(os.path.join(tmp, part), target)
+            opened.append((part[len("results-"):], target))
+        merge(opened, out_dir)
+        missing = [n for n in names if n != "all" and n not in [p for p, _ in opened]]
+        if missing:
+            report("no results for: " + ", ".join(missing))
     if not keep_artifact:
         artifacts = json.loads(_gh("api", f"repos/{repo}/actions/runs/{run_id}/artifacts"))["artifacts"]
         for a in artifacts:
             _gh("api", "-X", "DELETE", f"repos/{repo}/actions/artifacts/{a['id']}")
     return conclusion
+
+
+def merge(parts, out_dir):
+    """Put the results of several machines, [(name, directory)], together as if one had produced them."""
+    os.makedirs(os.path.join(out_dir, "logs"), exist_ok=True)
+    index = {"run": None, "timings": {}, "sessions": {}, "steps": []}
+    for name, directory in parts:
+        path = os.path.join(directory, "index.json")
+        if os.path.exists(path):
+            with open(path) as f:
+                one = json.load(f)
+            index["run"] = one.get("run") or index["run"]
+            index["timings"] = one.get("timings", {}) if len(parts) == 1 else {**index["timings"], name: one.get("timings", {})}
+            index["sessions"].update(one.get("sessions", {}))
+            index["steps"] += one.get("steps", [])
+        logs = os.path.join(directory, "logs")
+        for log in sorted(os.listdir(logs)) if os.path.isdir(logs) else []:
+            target = log if len(parts) == 1 or name in log else f"{os.path.splitext(log)[0]}-{name}{os.path.splitext(log)[1]}"
+            shutil.move(os.path.join(logs, log), os.path.join(out_dir, "logs", target))
+        for entry in sorted(os.listdir(directory)):
+            source = os.path.join(directory, entry)
+            if os.path.isdir(source) and entry != "logs" and not os.path.exists(os.path.join(out_dir, entry)):
+                shutil.move(source, os.path.join(out_dir, entry))
+    with open(os.path.join(out_dir, "index.json"), "w") as f:
+        json.dump(index, f, ensure_ascii=False, indent=1)
 
 
 def fetch(dest, remote, ref, ssh_key=None):

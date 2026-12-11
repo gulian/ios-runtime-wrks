@@ -21,7 +21,7 @@ Only `app` is required.
 | `device` | `["iPhone 17", "iPhone 16", "iPhone 15"]` | Simulator device type name, or a list tried in order. |
 | `runtime` | `"latest"` | iOS version, such as `"18.2"`. |
 | `xcode` | `"default"` | `"latest"` selects the highest `/Applications/Xcode_*.app` on the runner. |
-| `sessions` | one, named `main` | See below. They run at the same time, each in its own simulator. |
+| `sessions` | one, named `main` | See below. Each runs in its own simulator, and `submit` gives each its own machine. |
 | `env` | `{}` | Environment variables for the app. `{session}` in a value becomes the session's name. |
 | `seed` | `[]` | `{ "from": "save.json", "to": "Library/Application Support/save.json" }`: copy a payload file into the app's data container before launch. |
 | `overlays` | `[]` | `{ "archive": "media.tar", "into": "Assets.bundle", "member": "media", "strip": 1 }`: unpack a tar into the app bundle before it is installed. For large resources you would rather not rebuild into the app every time. With `resign`, overlays go in after the signature and are not part of it. |

@@ -59,5 +59,32 @@ class GitTransport(unittest.TestCase):
             self.assertEqual(refs, ["refs/heads/media-1"])
 
 
+class Merge(unittest.TestCase):
+    def test_two_machines_read_as_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            parts = []
+            for name in ("folded", "unfolded"):
+                part = os.path.join(d, name)
+                os.makedirs(os.path.join(part, name))
+                os.makedirs(os.path.join(part, "logs"))
+                Path(part, name, "000-home.png").write_bytes(b"png")
+                Path(part, "logs", "runner.txt").write_text(name)
+                Path(part, "logs", f"app-{name}-0.txt").write_text("log")
+                Path(part, "index.json").write_text(json.dumps({
+                    "run": "1", "timings": {"prepare": 1.0},
+                    "sessions": {name: {"steps": 1, "captured": 1, "seconds": 2.0, "done": {}}},
+                    "steps": [{"n": 0, "session": name, "id": "home", "file": f"{name}/000-home.png"}]}))
+                parts.append((name, part))
+            out = os.path.join(d, "out")
+            client.merge(parts, out)
+            index = json.loads(Path(out, "index.json").read_text())
+            self.assertEqual(sorted(index["sessions"]), ["folded", "unfolded"])
+            self.assertEqual([s["file"] for s in index["steps"]], ["folded/000-home.png", "unfolded/000-home.png"])
+            self.assertEqual(index["timings"], {"folded": {"prepare": 1.0}, "unfolded": {"prepare": 1.0}})
+            self.assertEqual(sorted(os.listdir(os.path.join(out, "logs"))),
+                             ["app-folded-0.txt", "app-unfolded-0.txt", "runner-folded.txt", "runner-unfolded.txt"])
+            self.assertTrue(os.path.exists(os.path.join(out, "unfolded", "000-home.png")))
+
+
 if __name__ == "__main__":
     unittest.main()

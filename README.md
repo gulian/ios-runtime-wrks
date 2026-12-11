@@ -62,6 +62,9 @@ open /tmp/results/main
      --out ./results
    ```
 
+   Each session gets its own machine (two simulators side by side do not fit in a standard runner's memory);
+   `--together` keeps them on one.
+
    `submit` pushes the payload to a throwaway branch of the repository you name, starts the `run` workflow,
    waits, downloads the results, then deletes the branch and the artifact.
    [docs/setup.md](docs/setup.md) covers the two secrets the workflow needs.

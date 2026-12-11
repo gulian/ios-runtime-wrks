@@ -116,11 +116,15 @@ def build_hinge(work):
 
 
 class Run:
-    def __init__(self, payload, out):
+    def __init__(self, payload, out, only=None):
         self.payload, self.public_out = payload, out
         os.makedirs(out, exist_ok=True)
         join_parts(payload)
         self.m = load(payload)
+        if only:      # one session of the manifest: the others run on other machines
+            self.m["sessions"] = [s for s in self.m["sessions"] if s["name"] == only]
+            if not self.m["sessions"]:
+                raise RuntimeError(f"the manifest has no session named {only!r}")
         self.work = tempfile.mkdtemp(prefix="irw-")
         # when results are sealed, nothing readable is ever written to the uploaded directory
         self.out = os.path.join(self.work, "out") if self.m["encrypt_to"] else out
@@ -165,6 +169,7 @@ class Run:
         if m["xcode"] == "latest":
             select_xcode()
         self.log(sh("xcodebuild", "-version").stdout.strip().replace("\n", ", ") + ", " + sh("uname", "-m").stdout.strip())
+        self.log(", ".join(sh("sysctl", "-n", "machdep.cpu.brand_string", "hw.ncpu", "hw.memsize").stdout.split("\n")[:3]))
         name, dtype, runtime, version = choose_device(m["device"], m["runtime"])
         self.log(f"device: {name}, iOS {version}")
         self.udids = {}
@@ -279,9 +284,9 @@ class Run:
         shutil.rmtree(self.work, ignore_errors=True)
 
 
-def run(payload, out):
+def run(payload, out, only=None):
     try:
-        r = Run(payload, out)
+        r = Run(payload, out, only)
     except Exception as e:
         print(f"cannot start: {e}", file=sys.stderr)
         return 2
