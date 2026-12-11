@@ -24,7 +24,7 @@ Only `app` is required.
 | `sessions` | one, named `main` | See below. They run at the same time, each in its own simulator. |
 | `env` | `{}` | Environment variables for the app. `{session}` in a value becomes the session's name. |
 | `seed` | `[]` | `{ "from": "save.json", "to": "Library/Application Support/save.json" }`: copy a payload file into the app's data container before launch. |
-| `overlays` | `[]` | `{ "archive": "media.tar", "into": "Assets.bundle", "member": "media", "strip": 1 }`: unpack a tar into the app bundle before it is installed. For large resources you would rather not rebuild into the app every time. |
+| `overlays` | `[]` | `{ "archive": "media.tar", "into": "Assets.bundle", "member": "media", "strip": 1 }`: unpack a tar into the app bundle before it is installed. For large resources you would rather not rebuild into the app every time. With `resign`, overlays go in after the signature and are not part of it. |
 | `layers` | `[]` | Branches of the payload repository whose files are added to the payload. See below. |
 | `resign` | `false` | Re-sign the app ad hoc, without entitlements. Needed for apps not built by Xcode for the Simulator, or carrying entitlements the Simulator's host refuses. |
 | `status_bar` | `true` | Freeze the status bar at 9:41 with full battery, so runs compare cleanly. |

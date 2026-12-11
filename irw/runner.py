@@ -111,7 +111,7 @@ def resign(app):
 def build_hinge(work):
     out = os.path.join(work, "hinge")
     sh("xcrun", "--sdk", "iphonesimulator", "clang", "-arch", "arm64", "-mios-simulator-version-min=15.0", "-fobjc-arc",
-       "-framework", "Foundation", "-Wl,-adhoc_codesign", "-o", out, os.path.join(HERE, "hinge.m"), timeout=300, check=True)
+       "-framework", "Foundation", "-Wl,-adhoc_codesign", "-o", out, os.path.join(HERE, "hinge.m"), timeout=900, check=True)
     return out
 
 
@@ -176,6 +176,10 @@ class Run:
 
         def app():
             self.app = unpack_app(self.payload, m["app"], self.work)
+            # signed before the overlays go in: the Simulator checks their seal neither at install nor at launch,
+            # and hashing hundreds of megabytes while simulators boot takes minutes
+            if m["resign"]:
+                resign(self.app)
             for o in m["overlays"]:
                 into = os.path.join(self.app, o["into"])
                 os.makedirs(into, exist_ok=True)
@@ -185,8 +189,6 @@ class Run:
                 if o["member"]:
                     cmd.append(o["member"])
                 sh(*cmd, timeout=900, check=True)
-            if m["resign"]:
-                resign(self.app)
             with open(os.path.join(self.app, "Info.plist"), "rb") as f:
                 info = plistlib.load(f)
             self.bundle_id, self.executable = info["CFBundleIdentifier"], info.get("CFBundleExecutable", "")
