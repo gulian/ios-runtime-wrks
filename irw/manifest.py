@@ -7,7 +7,7 @@ import os
 import re
 
 DEFAULT_SIGNALS = {"dir": "Library/IRW", "ready": "ready-{n:03d}.json", "ack": "ack-{n:03d}", "done": "done.json"}
-DEFAULT_INFO_KEYS = {"id": "id", "width": "width", "height": "height", "orientation": "orientation"}
+DEFAULT_INFO_KEYS = {"id": "id", "width": "width", "height": "height", "orientation": "orientation", "error": "error"}
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 HINGE_COMMAND = re.compile(r"^(angle \d+(\.\d+)?|sweep \d+(\.\d+)? \d+(\.\d+)? \d+|orientation [1-4])$")
@@ -126,7 +126,7 @@ def validate(raw):
     keys = dict(DEFAULT_INFO_KEYS)
     keys.update(raw.get("info_keys", {}) or {})
     if set(keys) != set(DEFAULT_INFO_KEYS) or not all(isinstance(v, str) and v for v in keys.values()):
-        raise ManifestError("info_keys: only id, width, height and orientation can be renamed")
+        raise ManifestError("info_keys: only id, width, height, orientation and error can be renamed")
     m["info_keys"] = keys
 
     for name, default, low, high in (("step_timeout", 90, 1, 600), ("max_missing", 3, 1, 50), ("max_steps", 500, 1, 5000)):

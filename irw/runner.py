@@ -76,6 +76,9 @@ def boot(udid, status_bar):
     sh("xcrun", "simctl", "bootstatus", udid, "-b", timeout=600, check=True)
     # the keyboard's "slide to type" tip would otherwise cover the first text field
     sh("xcrun", "simctl", "spawn", udid, "defaults", "write", "com.apple.Preferences", "DidShowContinuousPathIntroduction", "-bool", "true")
+    # ...and slide to type itself, which pops the tip again on some displays
+    for domain in ("com.apple.keyboard.preferences", "com.apple.keyboard.ContinuousPath"):
+        sh("xcrun", "simctl", "spawn", udid, "defaults", "write", domain, "KeyboardContinuousPathEnabled", "-bool", "false")
     if status_bar:    # a frozen status bar keeps two sets of screenshots comparable
         sh("xcrun", "simctl", "status_bar", udid, "override", "--time", "9:41", "--batteryState", "charged",
            "--batteryLevel", "100", "--wifiBars", "3", "--cellularMode", "notSupported")
@@ -261,7 +264,7 @@ class Run:
         }
         with open(os.path.join(self.out, "index.json"), "w") as f:
             json.dump(index, f, ensure_ascii=False, indent=1)
-        ok = len(results) == len(self.m["sessions"]) and all(capture.session_ok(r) for r in results.values())
+        ok = len(results) == len(self.m["sessions"]) and all(capture.session_ok(r, self.m["info_keys"]["error"]) for r in results.values())
         summary = ", ".join(f"{n}: {v['captured']}/{v['steps']}" for n, v in index["sessions"].items()) or "no session ran"
         self.log(f"captured {summary}", public=True)
         return ok

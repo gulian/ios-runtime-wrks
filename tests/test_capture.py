@@ -73,6 +73,11 @@ class Loop(unittest.TestCase):
         self.assertEqual(files, ["000-accueil.png"])
         self.assertTrue(session_ok(result))
 
+    def test_an_error_reported_by_the_app_fails_the_session(self):
+        self.assertFalse(session_ok({"steps": [{"file": "a.png"}], "done": {"error": "boom"}}))
+        self.assertFalse(session_ok({"steps": [{"file": "a.png"}], "done": {"erreur": "boom"}}, error_key="erreur"))
+        self.assertTrue(session_ok({"steps": [{"file": "a.png"}], "done": {"erreur": "boom"}}))
+
     def test_a_silent_step_is_recorded_and_the_session_goes_on(self):
         result, files = self.run_session([{"id": "a"}, {"id": "b"}, {"id": "c"}], skip=[1])
         self.assertEqual(files, ["000-a.png", "002-c.png"])
@@ -106,7 +111,7 @@ class Loop(unittest.TestCase):
 
 
 class Rotation(unittest.TestCase):
-    keys = {"id": "id", "width": "width", "height": "height", "orientation": "orientation"}
+    keys = {"id": "id", "width": "width", "height": "height", "orientation": "orientation", "error": "error"}
 
     def test_only_landscape_interfaces_captured_in_portrait(self):
         self.assertEqual(needs_rotation({"width": 900, "height": 600}, self.keys, (2000, 2800)), 90)

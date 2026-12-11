@@ -122,7 +122,8 @@ def capture_session(name, signal_dir, out_dir, screenshot, manifest, rotate=None
     return {"session": name, "seconds": round(clock() - started, 1), "done": done, "steps": steps}
 
 
-def session_ok(result):
+def session_ok(result, error_key="error"):
     """A session succeeded if the app finished cleanly and every step it announced has its screenshot."""
     done = result.get("done")
-    return bool(result["steps"]) and done is not None and "error" not in done and all(s.get("file") for s in result["steps"])
+    return (bool(result["steps"]) and done is not None and "error" not in done and error_key not in done
+            and all(s.get("file") for s in result["steps"]))

@@ -32,7 +32,8 @@ use it for whatever helps you read the results later.
 
 ## `done.json`
 
-A JSON object, free-form. If it has an `error` key the session counts as failed.
+A JSON object, free-form. If it has an `error` key the session counts as failed. Write it with an `error`
+as well when the app cannot even start its scenario, so the runner does not wait for nothing.
 
 ## When things go wrong
 
@@ -48,5 +49,5 @@ If your app already has its own file names, keep them and say so in the manifest
 
 ```json
 "signals": { "dir": "Library/Bench", "ready": "step-{n:03d}.json", "ack": "ok-{n:03d}", "done": "end.json" },
-"info_keys": { "id": "name" }
+"info_keys": { "id": "name", "error": "failure" }
 ```
