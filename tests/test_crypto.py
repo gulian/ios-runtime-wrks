@@ -1,6 +1,8 @@
 import os
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from irw import crypto
 
@@ -58,6 +60,45 @@ class Seal(unittest.TestCase):
         os.remove(os.path.join(self.sealed, "results.key"))
         with self.assertRaisesRegex(crypto.CryptoError, "results.key is missing"):
             crypto.unseal(self.sealed, self.private, os.path.join(self.tmp.name, "opened"))
+
+
+class AppleDouble(unittest.TestCase):
+    """macOS tar turns extended attributes into "._name" entries; Simulator screenshots have some."""
+
+    def test_seal_asks_tar_not_to_add_them(self):
+        seen = []
+        real = subprocess.run
+
+        def spy(args, **kw):
+            if args[0] == "tar":
+                seen.append(kw.get("env") or {})
+            return real(args, **kw)
+        with tempfile.TemporaryDirectory() as d:
+            src, public = os.path.join(d, "src"), os.path.join(d, "public.pem")
+            os.makedirs(src)
+            crypto.keygen(os.path.join(d, "private.pem"), public)
+            with mock.patch.object(crypto.subprocess, "run", spy):
+                crypto.seal(src, public, os.path.join(d, "sealed"))
+        self.assertEqual([e.get("COPYFILE_DISABLE") for e in seen], ["1"])
+
+    def test_unseal_drops_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            private, public = os.path.join(d, "private.pem"), os.path.join(d, "public.pem")
+            crypto.keygen(private, public)
+            src = os.path.join(d, "src")
+            os.makedirs(os.path.join(src, "main"))
+            with open(os.path.join(src, "main", "000-home.png"), "wb") as f:
+                f.write(b"png")
+            # what macOS tar wrote for the screenshot, as GNU tar extracts it: a plain file
+            with open(os.path.join(src, "main", "._000-home.png"), "wb") as f:
+                f.write(crypto.APPLE_DOUBLE + b"\x00\x02\x00\x00Mac OS X        ")
+            # a file the app itself named that way stays
+            with open(os.path.join(src, "main", "._notes.txt"), "w") as f:
+                f.write("mine")
+            crypto.seal(src, public, os.path.join(d, "sealed"))
+            out = os.path.join(d, "out")
+            crypto.unseal(os.path.join(d, "sealed"), private, out)
+            self.assertEqual(sorted(os.listdir(os.path.join(out, "main"))), ["._notes.txt", "000-home.png"])
 
 
 if __name__ == "__main__":

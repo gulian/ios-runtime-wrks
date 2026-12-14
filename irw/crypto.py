@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 
 FILES = ("results.tar.enc", "results.mac", "results.key")
+APPLE_DOUBLE = b"\x00\x05\x16\x07"
 
 
 class CryptoError(RuntimeError):
@@ -47,7 +48,10 @@ def seal(source_dir, public_key_path, dest_dir):
         secret, tar = os.path.join(tmp, "secret"), os.path.join(tmp, "results.tar")
         with open(secret, "wb") as f:
             f.write(_openssl("rand", "-hex", "32").strip() + b"\n")
-        r = subprocess.run(["tar", "-cf", tar, "-C", source_dir, "."], capture_output=True)
+        # macOS tar stores extended attributes as "._name" entries, and Simulator screenshots carry some
+        # (com.apple.metadata:kMDItemIsScreenCapture): without this, every screenshot comes back with a twin
+        r = subprocess.run(["tar", "-cf", tar, "-C", source_dir, "."], capture_output=True,
+                           env=dict(os.environ, COPYFILE_DISABLE="1"))
         if r.returncode != 0:
             raise CryptoError("tar failed: " + r.stderr.decode(errors="replace").strip()[:300])
         enc = os.path.join(dest_dir, FILES[0])
@@ -79,3 +83,17 @@ def unseal(sealed_dir, private_key_path, dest_dir):
         r = subprocess.run(["tar", "-xf", tar, "-C", dest_dir], capture_output=True)
         if r.returncode != 0:
             raise CryptoError("tar failed: " + r.stderr.decode(errors="replace").strip()[:300])
+    drop_apple_double(dest_dir)
+
+
+def drop_apple_double(directory):
+    """Remove the "._name" files macOS tar adds for extended attributes (results sealed before COPYFILE_DISABLE).
+    Only files that start with the AppleDouble magic go: a "._" file the app wrote itself stays."""
+    for root, _, files in os.walk(directory):
+        for name in files:
+            path = os.path.join(root, name)
+            if name.startswith("._") and not os.path.islink(path):
+                with open(path, "rb") as f:
+                    head = f.read(4)
+                if head == APPLE_DOUBLE:
+                    os.remove(path)
