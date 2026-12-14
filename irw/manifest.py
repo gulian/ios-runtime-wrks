@@ -139,6 +139,13 @@ def validate(raw):
     m["status_bar"] = bool(raw.get("status_bar", True))
     m["quiet"] = bool(raw.get("quiet", False))
 
+    max_black = raw.get("max_black")
+    if max_black is not None and (isinstance(max_black, bool) or not isinstance(max_black, (int, float))
+                                  or not 0 < max_black < 1):
+        raise ManifestError("max_black: the share of near-black pixels over which a screenshot fails its step, "
+                            "between 0 and 1, such as 0.8")
+    m["max_black"] = max_black
+
     logs = raw.get("logs")
     if logs is not None and (not isinstance(logs, list) or not all(isinstance(p, str) and p for p in logs)):
         raise ManifestError("logs: a list of `log show` predicates")

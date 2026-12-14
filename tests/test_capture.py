@@ -1,14 +1,16 @@
 import json
 import os
 import struct
+import sys
 import tempfile
 import threading
 import time
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
-from irw.capture import capture_session, needs_rotation, png_size, session_ok
+from irw.capture import capture_session, dark_share, flag_black, needs_rotation, png_size, session_ok
 from irw.manifest import validate
 
 
@@ -108,6 +110,48 @@ class Loop(unittest.TestCase):
         result, files = self.run_session([{"id": "a"}], screenshot=flaky)
         self.assertEqual(len(calls), 2)
         self.assertTrue(session_ok(result))
+
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+
+class Black(unittest.TestCase):
+    def result(self):
+        return {"session": "main", "steps": [{"n": 0, "file": "main/000-a.png"}, {"n": 1, "file": "main/001-b.png"},
+                                             {"n": 2, "file": None, "error": "no signal"}]}
+
+    def test_an_almost_black_screenshot_fails_its_step(self):
+        result, said = self.result(), []
+        shares = {"main/000-a.png": 0.31, "main/001-b.png": 0.93}
+        note = flag_black(result, "/out", 0.8, report=said.append, measure=lambda p: shares[os.path.relpath(p, "/out")])
+        self.assertIsNone(note)
+        a, b, missing = result["steps"]
+        self.assertEqual((a["black"], "error" in a), (0.31, False))
+        self.assertEqual((b["black"], b["error"]), (0.93, "screenshot almost entirely black (93 % of pixels)"))
+        self.assertNotIn("black", missing)
+        self.assertEqual(said, ["main 001: screenshot almost entirely black (93 % of pixels)"])
+        self.assertFalse(session_ok({**result, "steps": [a, b], "done": {}}))
+        self.assertTrue(session_ok({**result, "steps": [a], "done": {}}))
+
+    def test_without_pillow_nothing_is_checked_and_it_says_so(self):
+        result = self.result()
+        with mock.patch.dict(sys.modules, {"PIL": None}):
+            note = flag_black(result, "/out", 0.8, report=self.fail)
+        self.assertIn("not checked", note)
+        self.assertFalse(any("black" in s for s in result["steps"]))
+
+    @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_dark_share(self):
+        with tempfile.TemporaryDirectory() as d:
+            im = Image.new("RGB", (400, 800), (0, 0, 0))
+            im.paste((240, 240, 240), (0, 0, 400, 200))
+            im.save(os.path.join(d, "a.png"))
+            self.assertAlmostEqual(dark_share(os.path.join(d, "a.png")), 0.75)
+            Image.new("RGB", (400, 800), (12, 0, 0)).save(os.path.join(d, "b.png"))     # dark red is not black
+            self.assertEqual(dark_share(os.path.join(d, "b.png")), 0)
 
 
 class Rotation(unittest.TestCase):

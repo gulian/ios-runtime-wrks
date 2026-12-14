@@ -135,8 +135,42 @@ def capture_session(name, signal_dir, out_dir, screenshot, manifest, rotate=None
     return {"session": name, "seconds": round(clock() - started, 1), "done": done, "steps": steps}
 
 
+def dark_share(path):
+    """Share of near-black pixels in a screenshot (brightest channel under 10 of 255), measured on the image
+    reduced eight times. Needs Pillow."""
+    from PIL import Image, ImageChops
+    with Image.open(path) as im:
+        r, g, b = im.convert("RGB").reduce(8).split()
+    h = ImageChops.lighter(ImageChops.lighter(r, g), b).histogram()
+    return sum(h[:10]) / sum(h)
+
+
+def flag_black(result, out_dir, max_share, report=print, measure=None):
+    """Fail the steps of a session whose screenshot is almost entirely black (manifest `max_black`).
+
+    An app that says a screen is ready and stable can still be showing nothing: a black frame does not move.
+    Each checked step gets `black` (its share of near-black pixels); over `max_share`, an `error` too.
+    Returns None, or a sentence saying why nothing was checked."""
+    if measure is None:
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            return "max_black: screenshots not checked, Pillow is not installed where the results are collected"
+        measure = dark_share
+    for step in result["steps"]:
+        if not step.get("file"):
+            continue
+        share = measure(os.path.join(out_dir, step["file"]))
+        step["black"] = round(share, 3)
+        if share > max_share and not step.get("error"):
+            step["error"] = f"screenshot almost entirely black ({round(share * 100)} % of pixels)"
+            report(f"{result['session']} {step['n']:03d}: {step['error']}")
+    return None
+
+
 def session_ok(result, error_key="error"):
-    """A session succeeded if the app finished cleanly and every step it announced has its screenshot."""
+    """A session succeeded if the app finished cleanly, every step it announced has its screenshot, and no step
+    failed a check."""
     done = result.get("done")
     return (bool(result["steps"]) and done is not None and "error" not in done and error_key not in done
-            and all(s.get("file") for s in result["steps"]))
+            and all(s.get("file") and not s.get("error") for s in result["steps"]))

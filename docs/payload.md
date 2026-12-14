@@ -33,6 +33,7 @@ Only `app` is required.
 | `step_timeout` | `90` | Seconds to wait for a step, twice, before calling it missing. |
 | `max_missing` | `3` | Missing steps in a row before a session is abandoned. |
 | `max_steps` | `500` | Hard stop. |
+| `max_black` | | A share between 0 and 1, such as `0.8`: a step whose screenshot has more near-black pixels than that fails, even if the app said the screen was ready and stable (a black frame does not move). Checked where the results are collected, with Pillow; without it, `index.json` says so under `not_checked`. |
 | `encrypt_to` | | Path to an RSA public key (PEM). Results are sealed to it. |
 | `quiet` | `false` | With `encrypt_to`: print only timings and counts to the public log. |
 | `x86sim` | `{}` | Only read by the local Linux backend: `{ "skip_env": ["NAME"] }` keeps those variables from the app there, and says so. See [local-linux.md](local-linux.md). |
@@ -83,4 +84,6 @@ results/
 }
 ```
 
-The run succeeds when every session finished without an error and every step has its screenshot.
+With `max_black`, each step also has `black`, its share of near-black pixels, and an `error` when it is over the limit.
+
+The run succeeds when every session finished without an error and every step has its screenshot, with no error of its own.

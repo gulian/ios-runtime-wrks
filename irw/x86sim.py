@@ -672,6 +672,7 @@ class X86simRun(Host, Run):
             result = json.load(f)
         if s["upright"]:
             self.upright(s, result)
+        self.check_black(result)
         self.results[s["name"]] = result
 
     def upright(self, s, result):

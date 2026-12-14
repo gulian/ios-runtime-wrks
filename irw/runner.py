@@ -131,6 +131,7 @@ class Run:
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.lock = threading.Lock()
         self.timings = {}
+        self.checks = []      # checks the manifest asked for and that could not be made, said once each
 
     def work_parent(self):
         """Where the work directory goes (the system's temporary directory by default)."""
@@ -245,7 +246,17 @@ class Run:
             if hinge:
                 hinge.stdin.close()
                 hinge.terminate()
+        self.check_black(result)
         self.results[s["name"]] = result
+
+    def check_black(self, result):
+        """Manifest `max_black`: the steps whose screenshot is almost entirely black fail."""
+        if self.m["max_black"] is None:
+            return
+        note = capture.flag_black(result, self.out, self.m["max_black"], report=self.log)
+        if note and note not in self.checks:
+            self.checks.append(note)
+            self.log(note, public=True)
 
     def sessions(self):
         t = time.time()
@@ -273,7 +284,8 @@ class Run:
 
     def collect(self):
         self.collect_logs()
-        index, ok = build_index(self.m, getattr(self, "results", {}), self.timings, self.index_extra())
+        extra = {**self.index_extra(), **({"not_checked": self.checks} if self.checks else {})}
+        index, ok = build_index(self.m, getattr(self, "results", {}), self.timings, extra)
         with open(os.path.join(self.out, "index.json"), "w") as f:
             json.dump(index, f, ensure_ascii=False, indent=1)
         summary = ", ".join(f"{n}: {v['captured']}/{v['steps']}" for n, v in index["sessions"].items()) or "no session ran"

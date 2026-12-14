@@ -13,6 +13,8 @@ class Validate(unittest.TestCase):
         self.assertEqual(m["signals"]["ready"].format(n=7), "ready-007.json")
         self.assertFalse(m["quiet"])
         self.assertIsNone(m["encrypt_to"])
+        self.assertIsNone(m["max_black"])
+        self.assertEqual(validate({"app": "Demo.app", "max_black": 0.8})["max_black"], 0.8)
 
     def test_foldable_sessions(self):
         m = validate({"app": "a.tar.gz", "device": "iPhone Duo", "sessions": [
@@ -49,6 +51,9 @@ class Validate(unittest.TestCase):
             {"app": "a.app", "layers": ["--upload-pack=x"]},
             {"app": "a.app", "quiet": True},
             {"app": "a.app", "encrypt_to": "/etc/key.pem"},
+            {"app": "a.app", "max_black": 80},
+            {"app": "a.app", "max_black": True},
+            {"app": "a.app", "max_black": "0.8"},
         ]
         for raw in bad:
             with self.assertRaises(ManifestError, msg=json.dumps(raw)):
