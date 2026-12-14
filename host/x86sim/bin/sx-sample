@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# sx-sample [PREFIX]: every 2 s, the memory and CPU of the x86sim slice, for measuring a run.
+#   PREFIX-total.csv   the slice as a whole, the machine's used and available memory, logical CPUs busy over 50 %
+#   PREFIX-units.csv   each unit of the slice (anon, shmem, CPU seconds)
+# Ctrl-C to stop. Reads cgroup files only: no root needed.
+set -u
+# shellcheck source=../lib.sh
+. /usr/local/lib/irw-x86sim/lib.sh
+p=${1:-./x86sim-sample}
+echo "time,epoch,anon_mb,shmem_mb,file_mb,cpu_s,load1,available_mb,used_mb,cpus_over_50,processes" >> "$p-total.csv"
+echo "time,epoch,unit,anon_mb,shmem_mb,cpu_s" >> "$p-units.csv"
+prev=$(grep -E '^cpu[0-9]' /proc/stat)
+while :; do
+  a=0 s=0 f=0 c=0 T=$(date +%T) E=$(date +%s)
+  for g in /sys/fs/cgroup/"$SLICE"/*.service; do
+    [ -d "$g" ] || continue
+    read -r ga gs gf < <(awk '$1=="anon"{a=$2} $1=="shmem"{s=$2} $1=="file"{f=$2} END{print a+0, s+0, f+0}' "$g/memory.stat" 2> /dev/null)
+    gc=$(awk '$1=="usage_usec"{print $2}' "$g/cpu.stat" 2> /dev/null)
+    a=$((a + ${ga:-0})) s=$((s + ${gs:-0})) f=$((f + ${gf:-0})) c=$((c + ${gc:-0}))
+    echo "$T,$E,$(basename "$g" .service),$((${ga:-0} / 1048576)),$((${gs:-0} / 1048576)),$((${gc:-0} / 1000000))" >> "$p-units.csv"
+  done
+  cur=$(grep -E '^cpu[0-9]' /proc/stat)
+  busy=$(paste <(echo "$prev") <(echo "$cur") | awk '{ n = NF / 2; t1 = 0; t2 = 0; for (i = 2; i <= n; i++) { t1 += $i; t2 += $(i + n) }
+    i1 = $5 + $6; i2 = $(5 + n) + $(6 + n); dt = t2 - t1; if (dt > 0 && (dt - (i2 - i1)) / dt > 0.5) b++ } END { print b + 0 }')
+  prev=$cur
+  echo "$T,$E,$((a / 1048576)),$((s / 1048576)),$((f / 1048576)),$((c / 1000000)),$(cut -d' ' -f1 /proc/loadavg)," \
+    "$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo),$(free -m | awk '/^Mem/{print $3}'),$busy,$(pgrep -u "$SIM_USER" | wc -l)" \
+    | tr -d ' ' >> "$p-total.csv"
+  sleep 2
+done

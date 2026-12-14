@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# sx ARGS: x86sim ARGS as the sandbox user, in the slice, waiting for the end (ios-runtime-wrks, docs/local-linux.md).
+#   sx device list        sx --phone phone1 screenshot shot.png        sx check
+# Paths are the sandbox user's: it cannot read your home directory.
+set -eu
+# shellcheck source=../lib.sh
+. /usr/local/lib/irw-x86sim/lib.sh
+irw_x86sim "$@"

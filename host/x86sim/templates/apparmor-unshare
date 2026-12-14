@@ -1,0 +1,8 @@
+# A private copy of unshare that only the x86sim sandbox user can run, and the only program allowed to create a
+# user namespace for it (x86sim's rootless mode calls `unshare -r -m`). Placed by host/x86sim/install.sh.
+abi <abi/5.0>,
+include <tunables/global>
+
+profile x86sim-@SIM_USER@-unshare @UNSHARE_DIR@/unshare flags=(unconfined) {
+  userns,
+}

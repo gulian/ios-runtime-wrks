@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# sx-run 'COMMAND': a shell command as the sandbox user, in the slice, waiting for the end.
+#   sx-run 'ls ~/.local/share/x86sim/var'
+set -eu
+# shellcheck source=../lib.sh
+. /usr/local/lib/irw-x86sim/lib.sh
+[ $# -eq 1 ] || { echo "usage: sx-run 'COMMAND'" >&2; exit 2; }
+irw_sandbox_args
+irw_root systemd-run "${IRW_ARGS[@]}" --wait --pipe /bin/bash -c "$1"

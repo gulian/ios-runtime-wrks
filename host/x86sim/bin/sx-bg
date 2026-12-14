@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# sx-bg UNIT ARGS: x86sim ARGS as the sandbox user, in the slice, in a unit that stays up after the command
+# returns. x86sim leaves a started device running inside the unit that started it:
+#   sx-bg irw-x86sim-phone1 start phone1        (stop: sx stop phone1; sudo systemctl stop irw-x86sim-phone1)
+# Output: journalctl -u UNIT.
+set -eu
+# shellcheck source=../lib.sh
+. /usr/local/lib/irw-x86sim/lib.sh
+[ $# -ge 2 ] || { echo "usage: sx-bg UNIT ARGS..." >&2; exit 2; }
+unit=$1
+shift
+irw_sandbox_args
+# shellcheck disable=SC2016
+irw_root systemd-run "${IRW_ARGS[@]}" --unit="$unit" /bin/sh -c 'p="$1"; shift; "$p" "$@"; echo "exit $?"; exec sleep infinity' sh "$X86SIM" "$@"

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The memory guard of the x86sim backend (ios-runtime-wrks, docs/local-linux.md). Runs as root in its own unit,
+# started by the first call that needs it:
+#   systemd-run --collect --unit=irw-x86sim-guard /usr/local/sbin/irw-x86sim-guard
+# Every 2 s: when the machine has less than GUARD_MIN_AVAILABLE_MB available, or a unit of the slice has failed,
+# it stops the whole slice (every device, every session) and exits. Its log is the unit's journal.
+set -u
+# shellcheck source=../lib.sh
+. /usr/local/lib/irw-x86sim/lib.sh
+
+echo "guarding $SLICE: stop below $GUARD_MIN_AVAILABLE_MB MB available"
+while :; do
+  available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+  failed=""
+  for u in $(systemctl list-units --failed --plain --no-legend --type=service | awk '{ print $1 }'); do
+    [ "$(systemctl show -p Slice --value "$u")" = "$SLICE" ] && failed="$failed $u"
+  done
+  if [ "$available" -lt "$GUARD_MIN_AVAILABLE_MB" ] || [ -n "$failed" ]; then
+    echo "STOP: $available MB available, failed units:${failed:- none}"
+    systemctl stop "$SLICE"
+    echo "stopped"
+    exit 1
+  fi
+  sleep 2
+done

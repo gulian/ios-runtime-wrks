@@ -1,0 +1,57 @@
+# Configuration of the x86sim backend of ios-runtime-wrks: /etc/irw/x86sim.conf (docs/local-linux.md).
+# Shell syntax, KEY=VALUE: read by install.sh and the host scripts (bash), and by `irw run --backend x86sim`.
+# Every key is optional; the values below are the defaults.
+
+# The dedicated user x86sim runs as, and nothing else does. Pick a uid that no container on the machine uses:
+# a process of that user could signal a container's processes running under the same number.
+SIM_USER=irwsim
+SIM_UID=1999
+SIM_HOME=/home/irwsim
+
+# The devices: their model (`x86sim device models`), the runtime build it needs, and their names. A run takes one
+# device per session, so two names let a foldable's two poses run side by side. The Duo needs its own build,
+# 24B91016s; the other iPhones run on 24B8117.
+MODEL="iPhone 17"
+RUNTIME_BUILD=24B8117
+DEVICES="phone1"
+# cpu (lavapipe) works everywhere; `x86sim gpu list` shows the others
+GPU=cpu
+
+# Memory: all of x86sim lives in one systemd slice, capped as a whole, without swap; each unit has its own cap too.
+# The guard stops the slice when the machine falls under GUARD_MIN_AVAILABLE_MB, and a run does not boot a device
+# under START_MIN_AVAILABLE_MB. Count about 4 GB for the first device and 2 to 3 GB for each one after it.
+SLICE=irw-x86sim.slice
+SLICE_MEMORY_MAX=22G
+UNIT_MEMORY_MAX=12G
+GUARD_MIN_AVAILABLE_MB=5120
+START_MIN_AVAILABLE_MB=8192
+
+# Devices stay up between runs and stop after this many minutes without one.
+IDLE_MINUTES=15
+
+# The pinned x86sim release and its checksum (from the release's SHA256SUMS). Change both together.
+X86SIM_VERSION=0.13.1
+X86SIM_SHA256=6265556cdfb652a0ef803bad0913399bff5a14c46b630c879009668227d8e60b
+
+# An Xcode.xip (from developer.apple.com, readable by root): install.sh extracts SimulatorHID and
+# CoreSimulatorBridge from it. Without them a device boots with no input at all, so a foldable cannot unfold.
+XCODE_XIP=""
+
+# Where things go; the defaults rarely need changing.
+# X86SIM=/home/irwsim/bin/x86sim
+# STATE_DIR=/home/irwsim/irw
+# LOCK_DIR=/var/lib/irw-x86sim/locks
+# UNIT_PREFIX=irw-x86sim
+# GUARD=/usr/local/sbin/irw-x86sim-guard
+# GUARD_UNIT=irw-x86sim-guard
+# IDLE_STOP=/usr/local/sbin/irw-x86sim-idle-stop
+# IDLE_UNIT=irw-x86sim-idle
+# KEEP_APPS=2
+
+# Sharing devices with another tool that drives them its own way: give each device that tool's unit name and lock
+# file, so that neither ever drives a device the other holds, and list the files where it remembers what it
+# installed ({device} is replaced), so that it installs again after a run of this backend.
+# UNIT_phone1=other-tool-phone1
+# LOCK_phone1=/var/lib/other-tool/phone1.lock
+# WHO_phone1=/var/lib/other-tool/phone1.who
+# STALE_MARKERS="/home/irwsim/other-tool/installed-{device}"

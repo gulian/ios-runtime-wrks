@@ -1,0 +1,5 @@
+# Memory cap for everything the x86sim backend of ios-runtime-wrks runs: devices, sessions, single commands.
+# Placed by host/x86sim/install.sh; removed by uninstall.sh.
+[Slice]
+MemoryMax=@SLICE_MEMORY_MAX@
+MemorySwapMax=0

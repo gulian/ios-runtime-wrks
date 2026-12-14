@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stops the x86sim devices once nobody uses them (ios-runtime-wrks, docs/local-linux.md). Run as root by the
+# transient timer irw-x86sim-idle, which every `irw run` re-arms when it ends (IDLE_MINUTES), or by hand
+# (`python3 -m irw x86sim stop`).
+#
+# All or nothing: the devices share helpers that x86sim leaves in the unit of the first one started (the GPU
+# helper, Darling's namespace), so one device is never stopped while another is in use. If any device lock is
+# held, nothing is stopped: that call re-arms the timer when it ends.
+set -u
+# shellcheck source=../lib.sh
+. /usr/local/lib/irw-x86sim/lib.sh
+
+fd=10
+for d in $DEVICES; do
+  lock=$(irw_device_lock "$d")
+  [ -e "$lock" ] || continue
+  eval "exec $fd< \"\$lock\""
+  if ! flock -n "$fd"; then
+    echo "$d is in use: nothing stopped"
+    exit 0
+  fi
+  fd=$((fd + 1))
+done
+
+for d in $DEVICES; do
+  irw_x86sim stop "$d" > /dev/null 2>&1 || true
+done
+systemctl stop "$SLICE"
+echo "stopped: $DEVICES"
+systemctl stop "$GUARD_UNIT" 2> /dev/null || true
+exit 0
