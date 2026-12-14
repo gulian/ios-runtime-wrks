@@ -53,11 +53,13 @@ def _read_json(path):
 
 
 def capture_session(name, signal_dir, out_dir, screenshot, manifest, rotate=None, report=print,
-                    clock=time.time, sleep=time.sleep):
+                    clock=time.time, sleep=time.sleep, alive=None, alive_every=10):
     """Run the loop for one session. Returns {"session", "seconds", "done", "steps": [...]}.
 
     A step whose signal does not come within two timeouts is recorded as missing and the loop goes on;
     after `max_missing` in a row the session is abandoned. A screenshot is attempted up to three times.
+    `alive`, if given, is asked every `alive_every` seconds while waiting: it returns None while the app runs,
+    or a sentence saying why it does not, which ends the session at once instead of after the timeouts.
     """
     signals, keys = manifest["signals"], manifest["info_keys"]
     os.makedirs(os.path.join(out_dir, name), exist_ok=True)
@@ -67,12 +69,23 @@ def capture_session(name, signal_dir, out_dir, screenshot, manifest, rotate=None
 
     while n < manifest["max_steps"]:
         ready_path = os.path.join(signal_dir, signals["ready"].format(n=n))
+        gone = None
         for _ in range(2):
             limit = clock() + manifest["step_timeout"]
+            asked = clock()
             while not os.path.exists(ready_path) and not os.path.exists(done_path) and clock() < limit:
+                if alive and clock() - asked >= alive_every:
+                    asked = clock()
+                    gone = alive()
+                    if gone:
+                        break
                 sleep(0.04)
-            if os.path.exists(ready_path) or os.path.exists(done_path):
+            if os.path.exists(ready_path) or os.path.exists(done_path) or gone:
                 break
+        if gone and not os.path.exists(ready_path) and not os.path.exists(done_path):
+            report(f"{name} {n:03d}: {gone}")
+            done = {"error": gone}
+            break
         if not os.path.exists(ready_path):
             if os.path.exists(done_path):
                 done = _read_json(done_path) or {}

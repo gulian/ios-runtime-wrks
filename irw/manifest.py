@@ -144,6 +144,16 @@ def validate(raw):
         raise ManifestError("logs: a list of `log show` predicates")
     m["logs"] = logs or []
 
+    # what only the local x86sim backend reads (docs/local-linux.md); the Mac ignores it
+    local = raw.get("x86sim")
+    local = {} if local is None else local
+    if not isinstance(local, dict) or set(local) - {"skip_env"}:
+        raise ManifestError("x86sim: an object with skip_env only")
+    skip = local.get("skip_env", [])
+    if not isinstance(skip, list) or not all(isinstance(k, str) and ENV_NAME.match(k) for k in skip):
+        raise ManifestError("x86sim.skip_env: a list of environment variable names")
+    m["x86sim"] = {"skip_env": list(skip)}
+
     m["encrypt_to"] = raw.get("encrypt_to")
     if m["encrypt_to"] is not None and not _inside(m["encrypt_to"]):
         raise ManifestError("encrypt_to: a relative path to an RSA public key (PEM) in the payload")

@@ -125,12 +125,16 @@ class Run:
             self.m["sessions"] = [s for s in self.m["sessions"] if s["name"] == only]
             if not self.m["sessions"]:
                 raise RuntimeError(f"the manifest has no session named {only!r}")
-        self.work = tempfile.mkdtemp(prefix="irw-")
+        self.work = tempfile.mkdtemp(prefix="irw-", dir=self.work_parent())
         # when results are sealed, nothing readable is ever written to the uploaded directory
         self.out = os.path.join(self.work, "out") if self.m["encrypt_to"] else out
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.lock = threading.Lock()
         self.timings = {}
+
+    def work_parent(self):
+        """Where the work directory goes (the system's temporary directory by default)."""
+        return None
 
     def log(self, text, public=False):
         """Everything goes to the run log file; the console only gets it unless the run is quiet."""
@@ -251,7 +255,8 @@ class Run:
         finally:
             self.timed("sessions", t)
 
-    def collect(self):
+    def collect_logs(self):
+        """The app's logs and crash reports, into logs/."""
         for name, udid in getattr(self, "udids", {}).items():
             for i, predicate in enumerate(self.m["logs"]):
                 r = sh("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "60m", "--style", "compact", "--predicate", predicate, timeout=300)
@@ -261,32 +266,48 @@ class Run:
         if executable:
             for crash in glob.glob(os.path.expanduser(f"~/Library/Logs/DiagnosticReports/{glob.escape(executable)}*")):
                 shutil.copy(crash, os.path.join(self.out, "logs"))
-        results = getattr(self, "results", {})
-        steps = [step for s in self.m["sessions"] for step in results.get(s["name"], {}).get("steps", [])]
-        index = {
-            "run": os.environ.get("GITHUB_RUN_ID"), "timings": self.timings,
-            "sessions": {n: {"seconds": r["seconds"], "done": r["done"], "steps": len(r["steps"]),
-                             "captured": sum(1 for s in r["steps"] if s.get("file"))} for n, r in results.items()},
-            "steps": steps,
-        }
+
+    def index_extra(self):
+        """Keys a backend adds to index.json."""
+        return {}
+
+    def collect(self):
+        self.collect_logs()
+        index, ok = build_index(self.m, getattr(self, "results", {}), self.timings, self.index_extra())
         with open(os.path.join(self.out, "index.json"), "w") as f:
             json.dump(index, f, ensure_ascii=False, indent=1)
-        ok = len(results) == len(self.m["sessions"]) and all(capture.session_ok(r, self.m["info_keys"]["error"]) for r in results.values())
         summary = ", ".join(f"{n}: {v['captured']}/{v['steps']}" for n, v in index["sessions"].items()) or "no session ran"
         self.log(f"captured {summary}", public=True)
         return ok
+
+    def shutdown(self):
+        sh("xcrun", "simctl", "shutdown", "all")
 
     def finish(self):
         if self.m["encrypt_to"]:
             crypto.seal(self.out, os.path.join(self.payload, self.m["encrypt_to"]), self.public_out)
             self.log("results sealed", public=True)
-        sh("xcrun", "simctl", "shutdown", "all")
+        self.shutdown()
         shutil.rmtree(self.work, ignore_errors=True)
 
 
-def run(payload, out, only=None):
+def build_index(m, results, timings, extra=None):
+    """index.json for a run, and whether the run succeeded. Same layout whatever ran the sessions."""
+    steps = [step for s in m["sessions"] for step in results.get(s["name"], {}).get("steps", [])]
+    index = {
+        "run": os.environ.get("GITHUB_RUN_ID"), "timings": timings,
+        "sessions": {n: {"seconds": r["seconds"], "done": r["done"], "steps": len(r["steps"]),
+                         "captured": sum(1 for s in r["steps"] if s.get("file"))} for n, r in results.items()},
+        "steps": steps,
+        **(extra or {}),
+    }
+    ok = len(results) == len(m["sessions"]) and all(capture.session_ok(r, m["info_keys"]["error"]) for r in results.values())
+    return index, ok
+
+
+def run(payload, out, only=None, backend=Run):
     try:
-        r = Run(payload, out, only)
+        r = backend(payload, out, only)
     except Exception as e:
         print(f"cannot start: {e}", file=sys.stderr)
         return 2
