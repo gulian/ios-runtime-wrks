@@ -45,6 +45,19 @@ Add `"encrypt_to": "recipient.pem"` and `"quiet": true` to the manifest, and pas
 `macos-latest` is the default. GitHub lists the labels in
 [its documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job).
 
+Some images are scarce. When no machine is free, a job sits in the queue, and GitHub itself has been seen to
+cancel it after about fifteen minutes. `submit --queue-timeout <minutes>` (15 by default, 0 to leave it to
+GitHub) cancels the run once a job has waited that long; a session already running is let finish first,
+since its screenshots are worth keeping.
+
+`submit` exits with:
+
+| Code | Meaning |
+|---|---|
+| 0 | every session ran and succeeded |
+| 1 | the run failed, or a step did (a missing screenshot, an error the app reported) |
+| 3 | some session never got a machine. If another one ran, its results are in `--out`; `submit --session <name>` runs it again on its own |
+
 ## What ends up public
 
 Keep in mind that the fork's Actions tab is public: run times, the names of the throwaway branches and the

@@ -21,6 +21,14 @@ class ClientError(RuntimeError):
     pass
 
 
+class NoRunner(ClientError):
+    """No machine took the run's jobs: nothing ran, nothing came back."""
+
+
+# job states that mean "still waiting for a machine"
+QUEUED = ("queued", "waiting", "pending", "requested")
+
+
 def _run(*args, cwd=None, check=True, env=None):
     r = subprocess.run(list(args), cwd=cwd, capture_output=True, text=True, env=env)
     if check and r.returncode != 0:
@@ -76,20 +84,57 @@ def delete_branch(remote, branch):
     _run("git", "push", "-q", remote, f":refs/heads/{branch}", check=False)
 
 
+def session_of(job_name):
+    """The session a job runs: "run (unfolded)" -> "unfolded"; a run without a matrix -> "all"."""
+    if job_name.endswith(")") and "(" in job_name:
+        return job_name[job_name.rindex("(") + 1:-1]
+    return "all"
+
+
+def unserved(jobs):
+    """Sessions whose job never got a machine: still queued, or cancelled before a runner took it."""
+    return [session_of(j["name"]) for j in jobs if not j.get("runner_name")
+            and (j["status"] in QUEUED or (j["status"] == "completed" and j.get("conclusion") == "cancelled"))]
+
+
+def give_up_waiting(jobs, waited, queue_timeout):
+    """Whether to cancel the run for want of a runner: some job is still queued after queue_timeout seconds and
+    none is running (a running job is left to finish, its results are worth having)."""
+    if queue_timeout is None or waited < queue_timeout:
+        return False
+    queued = [j for j in jobs if j["status"] in QUEUED and not j.get("runner_name")]
+    running = [j for j in jobs if j["status"] == "in_progress"]
+    return bool(queued) and not running
+
+
+def _jobs(repo, run_id):
+    return json.loads(_gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs"))["jobs"]
+
+
 def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-latest", timeout=40 * 60,
-           keep_artifact=False, split=True, report=print):
-    """Run a payload and put its results in out_dir. Returns the run's conclusion ("success", "failure"…)."""
+           keep_artifact=False, split=True, report=print, queue_timeout=15 * 60, only=None):
+    """Run a payload and put its results in out_dir. Returns the run's conclusion ("success", "failure"…), or
+    "no-runner" when some session never got a machine but others brought results back.
+
+    queue_timeout: seconds a job may wait for a runner before the run is cancelled (None: wait as long as GitHub
+    does). A job already running is let finish first. Raises NoRunner when no session got a machine at all.
+    only: run just these sessions of the manifest (a list of names), each on its own machine."""
     manifest = load(payload_dir, layers_fetched=False)
     if manifest["encrypt_to"] and not private_key:
         raise ClientError("this payload seals its results: pass the private key that opens them")
     if os.path.exists(out_dir) and os.listdir(out_dir):
         raise ClientError(f"{out_dir} is not empty")
+    # one machine per session by default: two simulators side by side need more memory than a standard runner has
+    names = [s["name"] for s in manifest["sessions"]] if split and len(manifest["sessions"]) > 1 else ["all"]
+    if only:
+        unknown = [n for n in only if n not in [s["name"] for s in manifest["sessions"]]]
+        if unknown:
+            raise ClientError(f"the manifest has no session named {', '.join(unknown)}")
+        names = list(only)
     branch = "run/" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(4)
     push_branch(payload_dir, remote, branch)
     report(f"payload pushed as {branch}")
     try:
-        # one machine per session by default: two simulators side by side need more memory than a standard runner has
-        names = [s["name"] for s in manifest["sessions"]] if split and len(manifest["sessions"]) > 1 else ["all"]
         _gh("workflow", "run", "run.yml", "-R", repo, "-f", f"ref={branch}", "-f", f"runs_on={runs_on}",
             "-f", "sessions=" + json.dumps(names))
         run_id = None
@@ -104,23 +149,34 @@ def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-
             raise ClientError("the run did not start")
         report(f"run {run_id}: https://github.com/{repo}/actions/runs/{run_id}")
         started = time.time()
+        cancelled = False
         while True:
             state = json.loads(_gh("run", "view", run_id, "-R", repo, "--json", "status,conclusion"))
             if state["status"] == "completed":
                 break
-            if time.time() - started > timeout:
+            waited = time.time() - started
+            if not cancelled and waited > timeout:
                 _gh("run", "cancel", run_id, "-R", repo)
                 report("timed out: cancelled")
-                time.sleep(20)
+                cancelled = True
+            elif not cancelled and give_up_waiting(_jobs(repo, run_id), waited, queue_timeout):
+                _gh("run", "cancel", run_id, "-R", repo)
+                report(f"no runner after {round(waited / 60)} min: cancelled")
+                cancelled = True
             time.sleep(15)
         conclusion = state["conclusion"] or "unknown"
         report(f"run {run_id}: {conclusion}")
+        starved = unserved(_jobs(repo, run_id))
+        if starved:
+            report(f"no runner took: {', '.join(starved)} (waited {round((time.time() - started) / 60)} min)")
     finally:
         delete_branch(remote, branch)
 
     with tempfile.TemporaryDirectory() as tmp:
         r = _run("gh", "run", "download", run_id, "-R", repo, "-D", tmp, check=False)
         parts = sorted(d for d in os.listdir(tmp) if d.startswith("results-")) if r.returncode == 0 else []
+        if not parts and starved:
+            raise NoRunner(f"run {run_id}: no runner took {', '.join(starved)}; nothing ran")
         if not parts:
             raise ClientError(f"run {run_id} ({conclusion}) left no results: {r.stderr.strip()[-200:]}")
         opened = []
@@ -139,7 +195,7 @@ def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-
         artifacts = json.loads(_gh("api", f"repos/{repo}/actions/runs/{run_id}/artifacts"))["artifacts"]
         for a in artifacts:
             _gh("api", "-X", "DELETE", f"repos/{repo}/actions/artifacts/{a['id']}")
-    return conclusion
+    return "no-runner" if starved else conclusion
 
 
 def merge(parts, out_dir):

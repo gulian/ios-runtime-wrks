@@ -6,6 +6,8 @@ import sys
 from . import __version__, client, crypto
 from .manifest import ManifestError, load
 
+NO_RUNNER = 3      # submit: some session never got a machine (the others' results, if any, are in --out)
+
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="irw", description="Run an iOS app in the Simulator on a CI Mac (or x86sim on Linux) and bring back screenshots.")
@@ -50,7 +52,10 @@ def main(argv=None):
     c.add_argument("--key", help="private key, when the payload seals its results")
     c.add_argument("--runs-on", default="macos-latest", help="runner label (default: macos-latest)")
     c.add_argument("--together", action="store_true", help="run every session on one machine instead of one machine each")
+    c.add_argument("--session", action="append", metavar="NAME", help="run only this session (repeatable)")
     c.add_argument("--keep-artifact", action="store_true", help="leave the artifact on GitHub after downloading it")
+    c.add_argument("--queue-timeout", type=float, default=15, metavar="MINUTES",
+                   help="cancel the run when a job has waited this long for a runner and none is running (default: 15; 0: wait as long as GitHub does)")
 
     a = p.parse_args(argv)
     try:
@@ -83,8 +88,12 @@ def main(argv=None):
             print(f"layer pushed as {a.name}")
         elif a.command == "submit":
             conclusion = client.submit(a.payload, a.repo, a.remote, a.out, private_key=a.key, runs_on=a.runs_on,
-                                       keep_artifact=a.keep_artifact, split=not a.together)
-            return 0 if conclusion == "success" else 1
+                                       keep_artifact=a.keep_artifact, split=not a.together,
+                                       queue_timeout=a.queue_timeout * 60 if a.queue_timeout > 0 else None, only=a.session)
+            return {"success": 0, "no-runner": NO_RUNNER}.get(conclusion, 1)
+    except client.NoRunner as e:
+        print(f"error: {e}", file=sys.stderr)
+        return NO_RUNNER
     except (ManifestError, client.ClientError, crypto.CryptoError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
