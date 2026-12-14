@@ -16,7 +16,7 @@ jobs:
       - name: Unit tests
         run: python3 -W error -m unittest discover -s tests -t . -v
       - name: Shell scripts
-        run: shellcheck demo/build.sh
+        run: shellcheck -x demo/build.sh host/x86sim/*.sh host/x86sim/lib.sh host/x86sim/bin/* host/x86sim/sbin/*
       - name: The demo manifest is valid
         run: |
           mkdir -p /tmp/payload/Demo.app && cp demo/manifest.json /tmp/payload/

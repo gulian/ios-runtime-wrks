@@ -35,6 +35,7 @@ Only `app` is required.
 | `max_steps` | `500` | Hard stop. |
 | `encrypt_to` | | Path to an RSA public key (PEM). Results are sealed to it. |
 | `quiet` | `false` | With `encrypt_to`: print only timings and counts to the public log. |
+| `x86sim` | `{}` | Only read by the local Linux backend: `{ "skip_env": ["NAME"] }` keeps those variables from the app there, and says so. See [local-linux.md](local-linux.md). |
 
 ### Sessions
 

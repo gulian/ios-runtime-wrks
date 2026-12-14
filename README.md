@@ -100,6 +100,22 @@ unfolded, side by side:
 `simctl` has no hinge command. [irw/hinge.m](irw/hinge.m) talks to the Simulator through a virtual HID
 service, the way Xcode's own device controls do. It relies on private APIs and may break with a new Xcode.
 
+## On Linux, without a Mac
+
+The same payload also runs on an x86-64 Linux machine through [x86sim](https://github.com/x86sim/x86sim), a
+third-party runtime for Apple's iOS simulator. That is what I use for a quick look at two or three screens before
+committing: under a minute when the devices are already up, against several on GitHub.
+
+```sh
+sudo host/x86sim/install.sh            # once: a sandbox user, a memory cap, x86sim, the runtime, the devices
+python3 -m irw run ./payload ./results # --backend x86sim is the default on Linux
+```
+
+Devices stay booted between runs and the app is only reinstalled when it changed. Each device has a lock, so two
+runs never share one. x86sim only ever runs as its own unprivileged user, capped in memory, with your home
+directory out of its sight. Rendering is close to the Mac's, not identical, so the Mac stays the reference.
+[docs/local-linux.md](docs/local-linux.md) has the setup, the security model and what does not map.
+
 ## What it does not do
 
 - It does not build your app.
@@ -110,7 +126,8 @@ service, the way Xcode's own device controls do. It relies on private APIs and m
 
 ## Requirements
 
-- Runner side: a macOS runner with Xcode. Nothing to install, the system Python is enough.
+- Runner side: a macOS runner with Xcode. Nothing to install, the system Python is enough. Or, for local runs,
+  a Linux machine set up for x86sim ([docs/local-linux.md](docs/local-linux.md)).
 - Your side: Python 3.9 or later, `git`, `openssl`, and the [GitHub CLI](https://cli.github.com) for `submit`.
 
 ## License

@@ -1,3 +1,3 @@
-"""ios-runtime-wrks: run an iOS app in the Simulator on a CI Mac and bring back screenshots."""
+"""ios-runtime-wrks: run an iOS app in the Simulator on a CI Mac, or in x86sim on Linux, and bring back screenshots."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
