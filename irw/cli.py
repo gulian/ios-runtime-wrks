@@ -8,17 +8,22 @@ from .manifest import ManifestError, load
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="irw", description="Run an iOS app in the Simulator on a CI Mac and bring back screenshots.")
+    p = argparse.ArgumentParser(prog="irw", description="Run an iOS app in the Simulator on a CI Mac (or x86sim on Linux) and bring back screenshots.")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command", required=True)
 
     c = sub.add_parser("check", help="validate a payload directory")
     c.add_argument("payload")
 
-    c = sub.add_parser("run", help="[on a Mac] run a payload and write results")
+    c = sub.add_parser("run", help="run a payload here and write results (a Mac, or Linux with x86sim)")
     c.add_argument("payload")
     c.add_argument("out")
     c.add_argument("--session", help="run only this session of the manifest")
+    c.add_argument("--backend", choices=("simulator", "x86sim"), default="simulator" if sys.platform == "darwin" else "x86sim",
+                   help="Apple's Simulator (macOS, the default there) or x86sim (Linux, the default there; docs/local-linux.md)")
+
+    c = sub.add_parser("x86sim", help="[on Linux] the local devices of the x86sim backend")
+    c.add_argument("action", choices=("status", "stop"), help="status: devices, locks, units; stop: stop the devices now if no call holds them")
 
     c = sub.add_parser("fetch", help="[on the runner] clone the payload named by PAYLOAD_REPO and PAYLOAD_REF")
     c.add_argument("dest")
@@ -54,7 +59,14 @@ def main(argv=None):
             print(f"ok: {len(m['sessions'])} session(s), device {' or '.join(m['device'])}")
         elif a.command == "run":
             from . import runner
-            return runner.run(a.payload, a.out, None if a.session in (None, "", "all") else a.session)
+            only = None if a.session in (None, "", "all") else a.session
+            if a.backend == "x86sim":
+                from . import x86sim
+                return runner.run(a.payload, a.out, only, backend=x86sim.X86simRun)
+            return runner.run(a.payload, a.out, only)
+        elif a.command == "x86sim":
+            from . import x86sim
+            return x86sim.command(a.action)
         elif a.command == "fetch":
             remote, ref = os.environ.get("PAYLOAD_REPO"), os.environ.get("PAYLOAD_REF")
             if not remote or not ref:
