@@ -182,6 +182,73 @@ class ReportCommand(RunCase):
         self.assertIn("not readable results", err.getvalue())
 
 
+class RunAgain(RunCase):
+    def two_sessions(self, open_ok):
+        black = black_where() if open_ok else black_where("open/")
+        with black[0], black[1]:
+            return self.run_payload({"folded": ([{"id": "a"}, {"id": "b"}], {}), "open": ([{"id": "a"}], {})},
+                                    max_black=0.8)
+
+    def test_only_the_sessions_that_did_not_pass(self):
+        code, index = self.two_sessions(open_ok=False)
+        self.assertEqual((code, index["planned"]), (4, ["folded", "open"]))
+        self.assertEqual(report.to_run_again(index, ["folded", "open", "side"]), ["open", "side"])
+        # results older than the status: the steps decide
+        old = {"sessions": {n: {k: v for k, v in s.items() if k != "status"} for n, s in index["sessions"].items()},
+               "steps": index["steps"]}
+        self.assertEqual(report.to_run_again(old, ["folded", "open"]), ["open"])
+        seen = {}
+        with mock.patch.object(runner, "run", lambda payload, out, only, **kw: seen.setdefault("only", only) and 0), \
+                mock.patch("sys.stdout", io.StringIO()) as said, mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(cli.main(["run", self.payload, os.path.join(self.tmp.name, "again"), "--rerun", self.out]), 0)
+            self.assertEqual(seen["only"], ["open"])
+            self.assertIn("running again: open", said.getvalue())
+            self.assertEqual(cli.main(["run", self.payload, "x", "--rerun", self.out, "--session", "open"]), 2)
+            self.assertIn("without --session", err.getvalue())
+        # a name the manifest does not have: the run does not start
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(runner.run(self.payload, "x", ["nope", "open"], backend=FakeRun), runner.CANNOT_START)
+        self.assertIn("no session named 'nope'", err.getvalue())
+
+    def test_several_sessions_by_name(self):
+        code, index = self.run_payload({"a": ([{"id": "x"}], {}), "b": ([{"id": "x"}], {}), "c": ([{"id": "x"}], {})},
+                                       only=["a", "c"])
+        self.assertEqual((code, index["planned"], list(index["sessions"])), (0, ["a", "c"], ["a", "c"]))
+
+    def test_merge_puts_a_session_run_again_in_place(self):
+        self.two_sessions(open_ok=False)
+        first = self.out
+        Path(first, "logs", "app-open.txt").write_text("old log")
+        self.out = os.path.join(self.tmp.name, "again")
+        code, again = self.run_payload({"open": ([{"id": "a"}, {"id": "z"}], {})}, only=["open"],
+                                       sessions=[{"name": "folded"}, {"name": "open"}])
+        self.assertEqual(again["planned"], ["open"])
+        Path(self.out, "logs", "app-open.txt").write_text("new log")
+        with mock.patch("sys.stdout", io.StringIO()) as said:
+            self.assertEqual(cli.main(["merge", first, self.out]), 0)
+        self.assertIn("open replaced; status passed", said.getvalue())
+        index = json.loads(Path(first, "index.json").read_text())
+        self.assertEqual((index["status"], index["planned"]), ("passed", ["folded", "open"]))
+        self.assertEqual([(s["session"], s["id"]) for s in index["steps"]],
+                         [("folded", "a"), ("folded", "b"), ("open", "a"), ("open", "z")])
+        self.assertEqual(sorted(os.listdir(os.path.join(first, "open"))), ["000-a.png", "001-z.png"])
+        self.assertEqual(index["sessions"]["open"]["status"], "passed")
+        self.assertEqual(index["reruns"][0]["sessions"], ["open"])
+        self.assertEqual(Path(first, "logs", "app-open.txt").read_text(), "new log")
+        self.assertIn("---- run again (open)", Path(first, "logs", "runner.txt").read_text())
+        self.assertEqual(len(Path(first, "timing.tsv").read_text().splitlines()), 5)
+
+    def test_merging_an_incomplete_session_keeps_the_whole_incomplete(self):
+        self.two_sessions(open_ok=True)
+        first = self.out
+        self.out = os.path.join(self.tmp.name, "again")
+        self.run_payload({"open": ([{"id": "a"}], {"finish": False})}, only=["open"],
+                         sessions=[{"name": "folded"}, {"name": "open"}])
+        with mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(cli.main(["merge", first, self.out]), 1)
+        self.assertEqual(json.loads(Path(first, "index.json").read_text())["status"], "incomplete")
+
+
 class MacLogs(unittest.TestCase):
     def test_log_show_covers_the_whole_run(self):
         r = object.__new__(runner.Run)

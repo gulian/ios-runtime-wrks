@@ -123,10 +123,12 @@ class Run:
         os.makedirs(out, exist_ok=True)
         join_parts(payload)
         self.m = load(payload)
-        if only:      # one session of the manifest: the others run on other machines
-            self.m["sessions"] = [s for s in self.m["sessions"] if s["name"] == only]
-            if not self.m["sessions"]:
-                raise RuntimeError(f"the manifest has no session named {only!r}")
+        if only:      # some sessions of the manifest (a name or a list): the others run elsewhere, or ran already
+            names = [only] if isinstance(only, str) else list(only)
+            unknown = [n for n in names if n not in [s["name"] for s in self.m["sessions"]]]
+            if unknown:
+                raise RuntimeError(f"the manifest has no session named {', '.join(map(repr, unknown))}")
+            self.m["sessions"] = [s for s in self.m["sessions"] if s["name"] in names]
         self.work = tempfile.mkdtemp(prefix="irw-", dir=self.work_parent())
         # when results are sealed, nothing readable is ever written to the uploaded directory
         self.out = os.path.join(self.work, "out") if self.m["encrypt_to"] else out
@@ -331,7 +333,8 @@ def build_index(m, results, timings, extra=None):
     if len(results) != len(m["sessions"]):
         status = capture.INCOMPLETE
     index = {
-        "run": os.environ.get("GITHUB_RUN_ID"), "status": status, "timings": timings,
+        "run": os.environ.get("GITHUB_RUN_ID"), "status": status, "planned": [s["name"] for s in m["sessions"]],
+        "timings": timings,
         "sessions": {n: {"seconds": r["seconds"], "done": r["done"], "steps": len(r["steps"]),
                          "captured": sum(1 for s in r["steps"] if s.get("file")), "status": statuses[n]}
                      for n, r in results.items()},

@@ -336,7 +336,7 @@ class Results(unittest.TestCase):
                    "open": {"seconds": 4.0, "done": {"steps": 1}, "steps": [{"n": 0, "session": "open", "file": "open/000-a.png"}]}}
         index, status = build_index(m, results, {"prepare": 1.0}, {"backend": "x86sim"})
         self.assertEqual(status, "passed")
-        self.assertEqual(set(index), {"run", "status", "timings", "sessions", "steps", "backend"})
+        self.assertEqual(set(index), {"run", "status", "planned", "timings", "sessions", "steps", "backend"})
         self.assertEqual([s["file"] for s in index["steps"]], ["folded/000-a.png", "open/000-a.png"])
         self.assertEqual(index["sessions"]["open"], {"seconds": 4.0, "done": {"steps": 1}, "steps": 1, "captured": 1,
                                                      "status": "passed"})

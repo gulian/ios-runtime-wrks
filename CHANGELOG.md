@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- `run --rerun <results>` and `submit --rerun <results>` run only the sessions that did not pass in earlier results.
+  `run --session` can be given several times, like `submit --session`.
+- `irw merge <results> <newer>` puts sessions run again in place of the old ones: screenshots, steps, logs, status,
+  `timing.tsv`.
+- `index.json` lists the sessions a run was asked for under `planned`.
+- Running only the steps in error stays with the app, which decides its steps: docs/payload.md says how.
+
 ## 0.8.0
 
 - `irw compare <run> <reference>`: pairs screenshots by session and step id and says which are identical,

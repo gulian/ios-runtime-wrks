@@ -5,10 +5,24 @@ import sys
 
 from . import __version__, capture, client, crypto
 from .manifest import ManifestError, load
+from .report import ResultsError
 
 NO_RUNNER = 3      # submit: some session never got a machine (the others' results, if any, are in --out)
 # submit: the results' status, or the run's conclusion when the runner did not record one; run: capture.EXIT_CODES
 SUBMIT_EXIT = {**capture.EXIT_CODES, "success": 0, "no-runner": NO_RUNNER}
+
+
+def rerun(a):
+    """The sessions --rerun asks for: those of the manifest that did not pass in the earlier results ([] if all did,
+    None after an error)."""
+    if a.session:
+        print("error: --rerun chooses the sessions itself, without --session", file=sys.stderr)
+        return None
+    from . import report
+    m = load(a.payload, layers_fetched=False)
+    names = report.to_run_again(report.load(a.rerun), [s["name"] for s in m["sessions"]], m["info_keys"]["error"])
+    print(f"running again: {', '.join(names)}" if names else f"every session passed in {a.rerun}: nothing to run again")
+    return names
 
 
 def main(argv=None):
@@ -22,7 +36,9 @@ def main(argv=None):
     c = sub.add_parser("run", help="run a payload here and write results (a Mac, or Linux with x86sim)")
     c.add_argument("payload")
     c.add_argument("out")
-    c.add_argument("--session", help="run only this session of the manifest")
+    c.add_argument("--session", action="append", metavar="NAME", help="run only this session of the manifest (repeatable)")
+    c.add_argument("--rerun", metavar="RESULTS",
+                   help="run only the sessions that did not pass in these earlier results (irw merge puts them back together)")
     c.add_argument("--backend", choices=("simulator", "x86sim"), default="simulator" if sys.platform == "darwin" else "x86sim",
                    help="Apple's Simulator (macOS, the default there) or x86sim (Linux, the default there; docs/local-linux.md)")
     c.add_argument("--slowest", type=int, default=5, metavar="N", help="list the N slowest steps at the end (default: 5; 0: none)")
@@ -32,6 +48,10 @@ def main(argv=None):
     c.add_argument("--slowest", type=int, default=10, metavar="N", help="how many of the slowest steps to list (default: 10)")
     c.add_argument("--json", action="store_true", help="every step as JSON: session, n, id, seconds, status, error")
     c.add_argument("--table", action="store_true", help="also write timing.tsv into the results (for results older than 0.7.0)")
+
+    c = sub.add_parser("merge", help="put the sessions of newer results in place of the same sessions of older ones")
+    c.add_argument("results", help="the older results, updated in place")
+    c.add_argument("newer", help="results of some sessions run again (run --session or --rerun)")
 
     c = sub.add_parser("compare", help="pair the screenshots of two results by session and step id, and say what changed")
     c.add_argument("run", help="results to check")
@@ -75,6 +95,7 @@ def main(argv=None):
     c.add_argument("--runs-on", default="macos-latest", help="runner label (default: macos-latest)")
     c.add_argument("--together", action="store_true", help="run every session on one machine instead of one machine each")
     c.add_argument("--session", action="append", metavar="NAME", help="run only this session (repeatable)")
+    c.add_argument("--rerun", metavar="RESULTS", help="run only the sessions that did not pass in these earlier results")
     c.add_argument("--keep-artifact", action="store_true", help="leave the artifact on GitHub after downloading it")
     c.add_argument("--slowest", type=int, default=5, metavar="N", help="list the N slowest steps at the end (default: 5; 0: none)")
     c.add_argument("--queue-timeout", type=float, default=15, metavar="MINUTES",
@@ -87,7 +108,11 @@ def main(argv=None):
             print(f"ok: {len(m['sessions'])} session(s), device {' or '.join(m['device'])}")
         elif a.command == "run":
             from . import runner
-            only = None if a.session in (None, "", "all") else a.session
+            only = None if not a.session or "all" in a.session else [n for n in a.session if n]
+            if a.rerun:
+                only = rerun(a)
+                if not only:
+                    return 0 if only == [] else 2
             if a.backend == "x86sim":
                 from . import x86sim
                 return runner.run(a.payload, a.out, only, backend=x86sim.X86simRun, slowest=a.slowest)
@@ -95,6 +120,11 @@ def main(argv=None):
         elif a.command == "report":
             from . import report
             return report.command(a.results, count=a.slowest, as_json=a.json, write=a.table)
+        elif a.command == "merge":
+            from . import report
+            index = report.merge(a.results, a.newer)
+            print(f"{a.results}: {', '.join(index['reruns'][-1]['sessions'])} replaced; status {index['status']}")
+            return capture.EXIT_CODES[index["status"]]
         elif a.command == "compare":
             from . import compare
             return compare.command(a.run, a.reference, a.threshold, a.pixel, a.width, a.ignore, a.session, a.json)
@@ -116,6 +146,10 @@ def main(argv=None):
             client.push_branch(a.directory, a.remote, a.name)
             print(f"layer pushed as {a.name}")
         elif a.command == "submit":
+            if a.rerun:
+                a.session = rerun(a)
+                if not a.session:
+                    return 0 if a.session == [] else 2
             conclusion = client.submit(a.payload, a.repo, a.remote, a.out, private_key=a.key, runs_on=a.runs_on,
                                        keep_artifact=a.keep_artifact, split=not a.together,
                                        queue_timeout=a.queue_timeout * 60 if a.queue_timeout > 0 else None, only=a.session,
@@ -124,7 +158,7 @@ def main(argv=None):
     except client.NoRunner as e:
         print(f"error: {e}", file=sys.stderr)
         return NO_RUNNER
-    except (ManifestError, client.ClientError, crypto.CryptoError) as e:
+    except (ManifestError, client.ClientError, crypto.CryptoError, ResultsError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0

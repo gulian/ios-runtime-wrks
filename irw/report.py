@@ -3,7 +3,11 @@ index.json (`timing.tsv`). Plain data, so it runs anywhere: after a run, after `
 (`irw report`)."""
 import json
 import os
+import shutil
 import sys
+import time
+
+from . import capture
 
 TABLE = "timing.tsv"
 COLUMNS = ("session", "n", "id", "seconds", "capture_seconds", "status", "error")
@@ -89,3 +93,59 @@ def command(results_dir, count=10, as_json=False, write=False):
         for r in bad:
             print(f"  {r['session']} {r['n']:03d} {r['id'] or ''}: {r['error'] or r['status']}")
     return 0
+
+
+def session_statuses(index, error_key="error"):
+    """{session: status} of an index: the recorded status, or the one its steps give (results older than 0.5.0)."""
+    out = {}
+    for name, v in index.get("sessions", {}).items():
+        steps = [s for s in index.get("steps", []) if s.get("session") == name]
+        out[name] = v.get("status") or capture.session_status({"steps": steps, "done": v.get("done")}, error_key)
+    return out
+
+
+def to_run_again(index, planned, error_key="error"):
+    """The sessions of `planned` (in its order) that did not pass in an index, or are not in it."""
+    statuses = session_statuses(index, error_key)
+    return [n for n in planned if statuses.get(n) != capture.PASSED]
+
+
+def merge(base_dir, newer_dir):
+    """Put the sessions of newer results in place of the same sessions of older ones, in base_dir.
+
+    Screenshots, steps and session entries of those sessions are replaced; the other sessions stay as they were.
+    The logs of newer_dir are copied over base_dir's (their runner.txt is appended to base_dir's). index.json gets
+    the status of the whole, and `reruns` says which sessions came later, with their timings. Returns the index."""
+    base, newer = load(base_dir), load(newer_dir)
+    names = list(newer.get("sessions", {}))
+    for name in names:
+        shutil.rmtree(os.path.join(base_dir, name), ignore_errors=True)
+        if os.path.isdir(os.path.join(newer_dir, name)):
+            shutil.copytree(os.path.join(newer_dir, name), os.path.join(base_dir, name))
+    logs, new_logs = os.path.join(base_dir, "logs"), os.path.join(newer_dir, "logs")
+    os.makedirs(logs, exist_ok=True)
+    for f in sorted(os.listdir(new_logs)) if os.path.isdir(new_logs) else []:
+        if f == "runner.txt":
+            with open(os.path.join(new_logs, f)) as src, open(os.path.join(logs, f), "a") as out:
+                out.write(f"\n---- run again ({', '.join(names)}), {time.strftime('%Y-%m-%d %H:%M:%S')}\n" + src.read())
+        elif os.path.isfile(os.path.join(new_logs, f)):
+            shutil.copy(os.path.join(new_logs, f), os.path.join(logs, f))
+    sessions = {n: v for n, v in base.get("sessions", {}).items() if n not in names}
+    sessions.update(newer.get("sessions", {}))
+    order = list(base.get("planned") or base.get("sessions", {}))
+    order += [n for n in list(newer.get("planned") or []) + names if n not in order]
+    rank = {n: i for i, n in enumerate(order)}
+    steps = [s for s in base.get("steps", []) if s.get("session") not in names] + newer.get("steps", [])
+    steps.sort(key=lambda s: rank.get(s.get("session"), len(rank)))      # stable: each session keeps its order
+    merged = {**base, "sessions": {n: sessions[n] for n in sorted(sessions, key=lambda n: rank.get(n, len(rank)))},
+              "steps": steps, "planned": order}
+    statuses = session_statuses(merged)
+    merged["status"] = capture.worst(statuses.values())
+    if any(n not in statuses for n in order):
+        merged["status"] = capture.INCOMPLETE
+    merged["reruns"] = base.get("reruns", []) + [{"sessions": names, "timings": newer.get("timings"),
+                                                  **({"run": newer["run"]} if newer.get("run") else {})}]
+    with open(os.path.join(base_dir, "index.json"), "w") as f:
+        json.dump(merged, f, ensure_ascii=False, indent=1)
+    write_table(merged, base_dir)
+    return merged

@@ -122,6 +122,27 @@ Each session gets a `status`, and the run the worst of them. `irw run` and `irw 
 never got a machine ([setup.md](setup.md)). A run that is not `passed` exits with a non-zero code either way:
 anything that only checks for success keeps working.
 
+## Running sessions again
+
+A session that did not pass can run again on its own, and its results take the place of the old ones:
+
+```sh
+python3 -m irw run ./payload ./again --rerun ./results     # the sessions that did not pass in ./results
+python3 -m irw run ./payload ./again --session open         # or name them (repeatable); submit takes both too
+python3 -m irw merge ./results ./again                      # ./again's sessions replace those of ./results
+```
+
+`merge` replaces the screenshots, steps and entries of those sessions, copies the logs over (the runner's log is
+appended), records them under `reruns` in `index.json`, rewrites `timing.tsv`, and exits with the status of the
+whole, as `run` does. `planned` in `index.json` lists the sessions a run was asked for, so a session that never
+ran still counts as missing after a merge.
+
+Running only the steps in error is not something the runner can do: the app decides which steps it plays and in
+what order, and numbers them itself, so the runner cannot skip to a step. An app that wants it can read a list of
+step ids from its environment (`env` in the manifest) and play only those; `irw report --json` gives the steps that
+are not `ok`. The screenshots of such a run are numbered from 0 again, so putting them back among the others is up to
+the app's own tooling, by step id.
+
 ## Comparing two runs
 
 ```sh

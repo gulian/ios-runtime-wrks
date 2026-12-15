@@ -193,6 +193,13 @@ class Submit(unittest.TestCase):
             self.assertIsNone(seen["queue_timeout"])
             cli.main(args + ["--session", "unfolded"])
             self.assertEqual(seen["only"], ["unfolded"])
+            earlier = os.path.join(self.tmp.name, "earlier")
+            os.makedirs(earlier)
+            Path(earlier, "index.json").write_text(json.dumps({"sessions": {
+                "folded": {"status": "passed"}, "unfolded": {"status": "step-errors"}}, "steps": []}))
+            with mock.patch("sys.stdout"):
+                cli.main(args + ["--rerun", earlier])
+            self.assertEqual(seen["only"], ["unfolded"])
 
 
 if __name__ == "__main__":
