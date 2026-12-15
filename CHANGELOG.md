@@ -4,6 +4,7 @@
 
 - docs/adopting.md: what a second app needs, from the pilot inside it to reading the results.
 - The tests check the documentation's example manifests and the commands and options it mentions.
+- `index.json` lists the sessions in the manifest's order, not in the order they finished.
 
 ## 0.9.0
 

@@ -328,6 +328,8 @@ def build_index(m, results, timings, extra=None):
     """index.json for a run, and its status (capture.session_status; a session that never ran makes the run
     incomplete). Same layout whatever ran the sessions."""
     steps = [step for s in m["sessions"] for step in results.get(s["name"], {}).get("steps", [])]
+    # in the manifest's order, whichever session finished first
+    results = {s["name"]: results[s["name"]] for s in m["sessions"] if s["name"] in results}
     statuses = {n: capture.session_status(r, m["info_keys"]["error"]) for n, r in results.items()}
     status = capture.worst(statuses.values())
     if len(results) != len(m["sessions"]):
