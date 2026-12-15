@@ -25,6 +25,13 @@ def main(argv=None):
     c.add_argument("--session", help="run only this session of the manifest")
     c.add_argument("--backend", choices=("simulator", "x86sim"), default="simulator" if sys.platform == "darwin" else "x86sim",
                    help="Apple's Simulator (macOS, the default there) or x86sim (Linux, the default there; docs/local-linux.md)")
+    c.add_argument("--slowest", type=int, default=5, metavar="N", help="list the N slowest steps at the end (default: 5; 0: none)")
+
+    c = sub.add_parser("report", help="status, slowest steps and failed steps of results already there")
+    c.add_argument("results")
+    c.add_argument("--slowest", type=int, default=10, metavar="N", help="how many of the slowest steps to list (default: 10)")
+    c.add_argument("--json", action="store_true", help="every step as JSON: session, n, id, seconds, status, error")
+    c.add_argument("--table", action="store_true", help="also write timing.tsv into the results (for results older than 0.7.0)")
 
     c = sub.add_parser("x86sim", help="[on Linux] the local devices of the x86sim backend")
     c.add_argument("action", choices=("status", "stop"), help="status: devices, locks, units; stop: stop the devices now if no call holds them")
@@ -56,6 +63,7 @@ def main(argv=None):
     c.add_argument("--together", action="store_true", help="run every session on one machine instead of one machine each")
     c.add_argument("--session", action="append", metavar="NAME", help="run only this session (repeatable)")
     c.add_argument("--keep-artifact", action="store_true", help="leave the artifact on GitHub after downloading it")
+    c.add_argument("--slowest", type=int, default=5, metavar="N", help="list the N slowest steps at the end (default: 5; 0: none)")
     c.add_argument("--queue-timeout", type=float, default=15, metavar="MINUTES",
                    help="cancel the run when a job has waited this long for a runner and none is running (default: 15; 0: wait as long as GitHub does)")
 
@@ -69,8 +77,11 @@ def main(argv=None):
             only = None if a.session in (None, "", "all") else a.session
             if a.backend == "x86sim":
                 from . import x86sim
-                return runner.run(a.payload, a.out, only, backend=x86sim.X86simRun)
-            return runner.run(a.payload, a.out, only)
+                return runner.run(a.payload, a.out, only, backend=x86sim.X86simRun, slowest=a.slowest)
+            return runner.run(a.payload, a.out, only, slowest=a.slowest)
+        elif a.command == "report":
+            from . import report
+            return report.command(a.results, count=a.slowest, as_json=a.json, write=a.table)
         elif a.command == "x86sim":
             from . import x86sim
             return x86sim.command(a.action)
@@ -91,7 +102,8 @@ def main(argv=None):
         elif a.command == "submit":
             conclusion = client.submit(a.payload, a.repo, a.remote, a.out, private_key=a.key, runs_on=a.runs_on,
                                        keep_artifact=a.keep_artifact, split=not a.together,
-                                       queue_timeout=a.queue_timeout * 60 if a.queue_timeout > 0 else None, only=a.session)
+                                       queue_timeout=a.queue_timeout * 60 if a.queue_timeout > 0 else None, only=a.session,
+                                       slowest=a.slowest)
             return SUBMIT_EXIT.get(conclusion, capture.EXIT_CODES[capture.INCOMPLETE])
     except client.NoRunner as e:
         print(f"error: {e}", file=sys.stderr)

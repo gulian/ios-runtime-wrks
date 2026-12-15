@@ -148,6 +148,7 @@ class Submit(unittest.TestCase):
         fake = FakeGitHub([done], results=["folded", "unfolded"], statuses={"folded": "step-errors", "unfolded": "passed"})
         self.assertEqual(self.submit(fake), "step-errors")
         self.assertEqual(json.loads(Path(self.out, "index.json").read_text())["status"], "step-errors")
+        self.assertEqual(len(Path(self.out, "timing.tsv").read_text().splitlines()), 3)     # a header, two steps
 
     def test_a_session_without_results_makes_them_incomplete(self):
         done = [job("run (folded)", "completed", "success", "r1"), job("run (unfolded)", "completed", "failure", "r2")]

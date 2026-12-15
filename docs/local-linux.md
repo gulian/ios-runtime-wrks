@@ -75,6 +75,7 @@ Cold and warm timings are printed per device (`duo (folded): boot cold 36.9 s, i
 | `xcode` | meaningless here. Reported |
 | `layers` | not fetched: their files must already be in the payload |
 | `max_black` | as on the Mac; Pillow is needed on the machine that calls `irw run`, not in the sandbox |
+| `max_step_seconds` | as on the Mac. x86sim is slower than Apple's Simulator: a limit set for the Mac may need room here |
 
 Some things an app does in the Simulator are refused by x86sim. An app that asks for a landscape window with
 `requestGeometryUpdate` gets an error back (x86sim's windowing mode refuses programmatic orientation changes);

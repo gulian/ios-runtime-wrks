@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from . import capture, crypto
+from . import capture, crypto, report as steps_report
 from .manifest import load
 
 PART_SIZE = 90 * 1024 * 1024      # GitHub refuses files over 100 MB
@@ -112,7 +112,7 @@ def _jobs(repo, run_id):
 
 
 def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-latest", timeout=40 * 60,
-           keep_artifact=False, split=True, report=print, queue_timeout=15 * 60, only=None):
+           keep_artifact=False, split=True, report=print, queue_timeout=15 * 60, only=None, slowest=5):
     """Run a payload and put its results in out_dir. Returns the status of the results (capture.session_status:
     "passed", "step-errors", "incomplete"), or "no-runner" when some session never got a machine but others brought
     results back. Results from a runner too old to say their status fall back on the run's conclusion
@@ -191,6 +191,9 @@ def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-
             opened.append((part[len("results-"):], target))
         expected = [s["name"] for s in manifest["sessions"]] if names == ["all"] else names
         index = merge(opened, out_dir, expected)
+        steps_report.write_table(index, out_dir)
+        for line in steps_report.slowest_lines(index, slowest):
+            report(line)
         missing = [n for n in names if n != "all" and n not in [p for p, _ in opened]]
         if missing:
             report("no results for: " + ", ".join(missing))

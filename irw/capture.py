@@ -168,6 +168,19 @@ def flag_black(result, out_dir, max_share, report=print, measure=None):
     return None
 
 
+def flag_slow(result, limit, report=print):
+    """Fail the steps of a session that took longer than `limit` seconds (manifest `max_step_seconds`).
+
+    The time is the runner's own (`seconds`: from the previous acknowledgement to the screenshot), so a step the app
+    believes quick but that only reaches the screen late is caught too. The first step of a session also counts the
+    app's launch, and is not judged."""
+    for step in result["steps"][1:]:
+        seconds = step.get("seconds")
+        if step.get("file") and seconds is not None and seconds > limit and not step.get("error"):
+            step["error"] = f"took {seconds:.1f} s, over the {limit:g} s limit (max_step_seconds)"
+            report(f"{result['session']} {step['n']:03d}: {step['error']}")
+
+
 PASSED, STEP_ERRORS, INCOMPLETE = "passed", "step-errors", "incomplete"
 # what `irw run` and `irw submit` exit with, by status (docs/payload.md, "Results")
 EXIT_CODES = {PASSED: 0, INCOMPLETE: 1, STEP_ERRORS: 4}

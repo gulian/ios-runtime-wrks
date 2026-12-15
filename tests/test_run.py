@@ -9,7 +9,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from irw import capture, cli, runner
+import io
+import time
+
+from irw import capture, cli, report, runner
 from irw.capture import INCOMPLETE, PASSED, STEP_ERRORS, session_status
 
 from .test_capture import FakeApp, write_png
@@ -58,13 +61,14 @@ class RunCase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_payload(self, scripts, only=None, **manifest):
+    def run_payload(self, scripts, only=None, screenshot=write_png, slowest=None, **manifest):
         raw = {"app": "A.app", "step_timeout": 1, "max_missing": 1, **manifest}
         raw.setdefault("sessions", [{"name": n} for n in scripts])
         Path(self.payload, "manifest.json").write_text(json.dumps(raw))
-        backend = type("Run", (FakeRun,), {"SCRIPTS": scripts})
-        with mock.patch("builtins.print"):
-            code = runner.run(self.payload, self.out, only, backend=backend)
+        backend = type("Run", (FakeRun,), {"SCRIPTS": scripts, "SCREENSHOT": staticmethod(screenshot)})
+        self.printed = []
+        with mock.patch("builtins.print", lambda *a, **kw: self.printed.append(" ".join(map(str, a)))):
+            code = runner.run(self.payload, self.out, only, backend=backend, slowest=slowest)
         return code, json.loads(Path(self.out, "index.json").read_text())
 
 
@@ -103,6 +107,79 @@ class Status(RunCase):
         Path(self.payload, "manifest.json").write_text("{}")
         with mock.patch("sys.stderr"):
             self.assertEqual(runner.run(self.payload, self.out, backend=FakeRun), runner.CANNOT_START)
+
+
+def slow_on(needle, seconds):
+    """A screenshot that takes `seconds` for the steps whose path holds `needle`."""
+    def shoot(path):
+        if needle in path:
+            time.sleep(seconds)
+        write_png(path)
+    return shoot
+
+
+class Timing(RunCase):
+    def test_a_step_over_the_limit_fails_on_the_runner_side(self):
+        steps = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+        code, index = self.run_payload({"main": (steps, {})}, screenshot=slow_on("001-", 0.4), max_step_seconds=0.3)
+        a, b, c = index["steps"]
+        self.assertRegex(b["error"], r"^took 0\.\d s, over the 0\.3 s limit \(max_step_seconds\)$")
+        self.assertNotIn("error", c)
+        self.assertEqual((code, index["status"]), (4, STEP_ERRORS))
+
+    def test_the_first_step_counts_the_launch_and_is_not_judged(self):
+        code, index = self.run_payload({"main": ([{"id": "a"}, {"id": "b"}], {})}, screenshot=slow_on("000-", 0.4),
+                                       max_step_seconds=0.3)
+        self.assertEqual((code, index["status"]), (0, PASSED))
+
+    def test_the_table_and_the_slowest_steps(self):
+        steps = [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}]
+        code, index = self.run_payload({"main": (steps, {"skip": [2]})}, screenshot=slow_on("001-", 0.3), slowest=2,
+                                       max_missing=2)
+        lines = Path(self.out, "timing.tsv").read_text().splitlines()
+        self.assertEqual(lines[0].split("\t"), list(report.COLUMNS))
+        table = [dict(zip(report.COLUMNS, line.split("\t"))) for line in lines[1:]]
+        self.assertEqual([(r["n"], r["id"], r["status"]) for r in table],
+                         [("0", "a", "ok"), ("1", "b", "ok"), ("2", "", "missing"), ("3", "d", "ok")])
+        self.assertEqual(table[2]["error"], "no signal")
+        self.assertGreaterEqual(float(table[1]["seconds"]), 0.3)
+        said = self.printed[self.printed.index("slowest steps:") + 1:][:2]
+        # the step after a missing one counts the wait for it (two timeouts of a second)
+        self.assertRegex(said[0], r"^ +2\.\d s  main 003 d$")
+        self.assertRegex(said[1], r"^ +0\.\d s  main 001 b$")
+        self.assertEqual(len(said), 2)
+        self.assertIn("slowest steps:", Path(self.out, "logs", "runner.txt").read_text())
+
+    def test_slowest_without_names(self):
+        index = {"steps": [{"session": "main", "n": 3, "id": "secret", "seconds": 9.0, "file": "x"},
+                           {"session": "main", "n": 4, "id": "other", "seconds": 2.0, "file": None, "error": "no signal"}]}
+        self.assertEqual(report.slowest_lines(index, 5, ids=False), ["slowest steps:", "      9.0 s  main 003",
+                                                                     "      2.0 s  main 004 (missing)"])
+        self.assertEqual(report.slowest_lines(index, 0), [])
+        self.assertEqual(report.slowest_lines({"steps": []}, 5), [])
+
+
+class ReportCommand(RunCase):
+    def test_report_on_results_already_there(self):
+        self.run_payload({"main": ([{"id": "a"}, {"id": "b"}, {"id": "c"}], {"skip": [1]})}, max_missing=2)
+        os.remove(os.path.join(self.out, "timing.tsv"))
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(cli.main(["report", self.out, "--table"]), 0)
+        text = out.getvalue()
+        self.assertIn("status: incomplete", text)
+        self.assertIn("main 001 : no signal", text)
+        self.assertTrue(os.path.exists(os.path.join(self.out, "timing.tsv")))
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            cli.main(["report", self.out, "--json"])
+        data = json.loads(out.getvalue())
+        self.assertEqual([r["status"] for r in data["steps"]], ["ok", "missing", "ok"])
+
+    def test_report_on_something_else(self):
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(cli.main(["report", self.tmp.name]), 1)
+        self.assertIn("not readable results", err.getvalue())
 
 
 class MacLogs(unittest.TestCase):

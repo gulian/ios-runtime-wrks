@@ -15,7 +15,7 @@ import threading
 import time
 import traceback
 
-from . import capture, crypto
+from . import capture, crypto, report
 from .manifest import load
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -116,6 +116,8 @@ def build_hinge(work):
 
 
 class Run:
+    slowest = 5         # how many of the slowest steps the end of a run lists
+
     def __init__(self, payload, out, only=None):
         self.payload, self.public_out = payload, out
         os.makedirs(out, exist_ok=True)
@@ -253,6 +255,8 @@ class Run:
     def check_steps(self, result):
         """The checks the manifest asks for on each step, made where the results are collected."""
         self.check_black(result)
+        if self.m["max_step_seconds"] is not None:
+            capture.flag_slow(result, self.m["max_step_seconds"], report=self.log)
 
     def check_black(self, result):
         """Manifest `max_black`: the steps whose screenshot is almost entirely black fail."""
@@ -297,6 +301,12 @@ class Run:
             json.dump(index, f, ensure_ascii=False, indent=1)
         summary = ", ".join(f"{n}: {v['captured']}/{v['steps']}" for n, v in index["sessions"].items()) or "no session ran"
         self.log(f"captured {summary}", public=True)
+        report.write_table(index, self.out)
+        for line in report.slowest_lines(index, self.slowest):
+            self.log(line)
+        if self.m["quiet"]:     # the public log gets the slowest steps without their names
+            for line in report.slowest_lines(index, self.slowest, ids=False):
+                print(line, flush=True)
         self.log(f"status: {status}" + "".join(f", {n} {v['status']}" for n, v in index["sessions"].items()
                                                 if v["status"] != status), public=True)
         return status
@@ -334,12 +344,14 @@ def build_index(m, results, timings, extra=None):
 CANNOT_START = 2       # exit code when the run could not even start
 
 
-def run(payload, out, only=None, backend=Run):
+def run(payload, out, only=None, backend=Run, slowest=None):
     try:
         r = backend(payload, out, only)
     except Exception as e:
         print(f"cannot start: {e}", file=sys.stderr)
         return CANNOT_START
+    if slowest is not None:
+        r.slowest = slowest
     status = capture.INCOMPLETE
     try:
         r.prepare()

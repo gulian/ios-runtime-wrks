@@ -148,6 +148,13 @@ def validate(raw):
                             "between 0 and 1, such as 0.8")
     m["max_black"] = max_black
 
+    max_step = raw.get("max_step_seconds")
+    if max_step is not None and (isinstance(max_step, bool) or not isinstance(max_step, (int, float))
+                                 or not 0 < max_step <= 3600):
+        raise ManifestError("max_step_seconds: the time a step may take, measured by the runner, over which it fails "
+                            "(seconds, up to 3600)")
+    m["max_step_seconds"] = max_step
+
     logs = raw.get("logs")
     if logs is not None and (not isinstance(logs, list) or not all(isinstance(p, str) and p for p in logs)):
         raise ManifestError("logs: a list of `log show` predicates")

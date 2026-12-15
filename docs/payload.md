@@ -34,6 +34,7 @@ Only `app` is required.
 | `max_missing` | `3` | Missing steps in a row before a session is abandoned. |
 | `max_steps` | `500` | Hard stop. |
 | `max_black` | | A share between 0 and 1, such as `0.8`: a step whose screenshot has more near-black pixels than that fails, even if the app said the screen was ready and stable (a black frame does not move). Checked where the results are collected, with Pillow; without it, `index.json` says so under `not_checked`. |
+| `max_step_seconds` | | Seconds, such as `40`: a step that took longer fails. The time is the runner's own, from the previous step's acknowledgement to this step's screenshot, so a screen the app thinks is quick but that reaches the screenshot late fails too. The first step of a session also counts the app's launch and is not judged. |
 | `encrypt_to` | | Path to an RSA public key (PEM). Results are sealed to it. |
 | `quiet` | `false` | With `encrypt_to`: print only timings and counts to the public log. |
 | `x86sim` | `{}` | Only read by the local Linux backend: `{ "skip_env": ["NAME"] }` keeps those variables from the app there, and says so; `"log_lines"` (default 1000000) is how many of the app's last log lines are kept. See [local-linux.md](local-linux.md). |
@@ -66,6 +67,7 @@ GitHub's 100 MB limit is not a concern.
 results/
   index.json            every step of every session, with what the app reported
   <session>/NNN-<id>.png
+  timing.tsv            one line per step: session, n, id, seconds, capture_seconds, status, error
   logs/runner.txt       what the runner did
   logs/app-<session>-<i>.txt
   logs/*.ips            crash reports of the app, if any
@@ -92,6 +94,19 @@ the protocol does not mark them, and x86sim stamps the app's lines with the devi
 day.
 
 With `max_black`, each step also has `black`, its share of near-black pixels, and an `error` when it is over the limit.
+With `max_step_seconds`, a step over the limit gets an `error` too.
+
+### Step times
+
+`timing.tsv` has one tab-separated line per step, after a header: `session`, `n`, `id`, `seconds`,
+`capture_seconds`, `status` (`ok`, `error`: a check failed, `missing`: no screenshot) and `error`. At the end of a run
+the five slowest steps are printed (`--slowest N` on `run` and `submit` changes the number, 0 turns it off; a `quiet`
+run prints them without their ids). A step that follows a missing one counts the time spent waiting for it.
+
+```sh
+python3 -m irw report ./results              # status, sessions, the ten slowest steps, the steps that are not ok
+python3 -m irw report ./results --json       # every step, for a script
+```
 
 ### Status and exit code
 
@@ -100,7 +115,7 @@ Each session gets a `status`, and the run the worst of them. `irw run` and `irw 
 | Code | Status | Meaning |
 | --- | --- | --- |
 | 0 | `passed` | Every session finished without an error, every step has its screenshot, no step failed a check. |
-| 4 | `step-errors` | Every session finished and every step has its screenshot, but some step has an `error`: a check failed (`max_black`). The screenshots are all there to look at. |
+| 4 | `step-errors` | Every session finished and every step has its screenshot, but some step has an `error`: a check failed (`max_black`, `max_step_seconds`). The screenshots are all there to look at. |
 | 1 | `incomplete` | Something is missing: a session that never ran, a step without its screenshot (`no signal`, `screenshot failed`), or a session that did not finish (the app wrote an `error` in its done file, stopped signalling, died, or ran into `max_steps`). |
 
 `run` exits with 2 when it cannot even start (a manifest error, no backend), `submit` with 3 when some session

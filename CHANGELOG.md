@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+- `timing.tsv` next to `index.json`: one line per step with its session, number, id, time, screenshot time, status
+  and error. `submit` writes it for the merged results.
+- The end of a run lists its five slowest steps (`--slowest N`; without their ids when the run is `quiet`).
+- `max_step_seconds` in the manifest: a step that took longer, as the runner measures it, fails. The first step of a
+  session, which also counts the launch, is not judged.
+- `irw report <results>`: status, sessions, slowest steps and failed steps of results already there; `--json` for
+  every step, `--table` writes `timing.tsv` for older results.
+
 ## 0.6.0
 
 - x86sim: the app's log keeps its last million lines instead of 50,000, so a long run no longer loses its first
