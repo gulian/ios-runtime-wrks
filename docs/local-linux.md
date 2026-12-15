@@ -53,6 +53,9 @@ sessions run in parallel.
 8. Results come back, the devices **stay up**, and a timer stops them after `IDLE_MINUTES` (15) without a call.
    Every call re-arms it. It stops all devices or none: they share helpers.
 
+A log longer than `x86sim.log_lines` loses its earliest lines, and the run says so. `index.json` gives each
+session's log and its length under `x86sim.logs`.
+
 Cold and warm timings are printed per device (`duo (folded): boot cold 36.9 s, install 56.3 s, …`) and kept in
 `index.json` under `x86sim.devices`.
 
@@ -67,7 +70,7 @@ Cold and warm timings are printed per device (`duo (folded): boot cold 36.9 s, i
 | `hinge` | `angle A` → `hinge A`, `sweep A B MS` → `hinge B MS` from A, `orientation N` → `orientation N` (same numbers) |
 | `display` | not selectable: x86sim captures the screen in use, the inner one when a foldable is open. Reported |
 | `upright` | x86sim screenshots come upright already. A portrait capture of a landscape window is still turned, with Pillow if it is installed (else reported) |
-| `logs` | predicates are not applied. `logs/app-<session>.txt` has the app's whole os_log; when the app died, `done` in `index.json` gives its last exit. Reported |
+| `logs` | predicates are not applied. `logs/app-<session>.txt` has the app's os_log, its last million lines (`x86sim.log_lines` in the manifest); when the app died, `done` in `index.json` gives its last exit. Reported |
 | `resign` | not done (no `codesign`). x86sim installs device builds too, converting them. Reported |
 | `xcode` | meaningless here. Reported |
 | `layers` | not fetched: their files must already be in the payload |

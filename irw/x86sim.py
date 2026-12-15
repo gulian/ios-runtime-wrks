@@ -194,7 +194,7 @@ def not_honoured(m):
     if m["resign"]:
         notes.append("resign: not done (no codesign on Linux); x86sim installs the bundle as it is, converting device builds")
     if m["logs"]:
-        notes.append("logs: `log show` predicates are not applied; logs/app-<session>.txt holds the app's whole os_log "
+        notes.append("logs: `log show` predicates are not applied; logs/app-<session>.txt holds the app's os_log "
                      "(when the app dies, done in index.json gives its last exit)")
     if m["layers"]:
         notes.append("layers: not fetched; their files must already be in the payload")
@@ -450,7 +450,7 @@ class X86simRun(Host, Run):
     def __init__(self, payload, out, only=None, config=None):
         self.setup_host(config)
         Run.__init__(self, payload, out, only)
-        self.locks, self.devices, self.detail, self.notes = [], {}, {}, []
+        self.locks, self.devices, self.detail, self.notes, self.logs = [], {}, {}, [], {}
         self.call = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 
     def work_parent(self):
@@ -670,10 +670,25 @@ class X86simRun(Host, Run):
                 shutil.copy(os.path.join(back, "logs", f), os.path.join(self.out, "logs", f))
         with open(os.path.join(back, "result.json")) as f:
             result = json.load(f)
+        self.check_log(s["name"])
         if s["upright"]:
             self.upright(s, result)
         self.check_steps(result)
         self.results[s["name"]] = result
+
+    def check_log(self, name):
+        """Say so when the app logged more than the manifest's x86sim.log_lines: its earliest lines are not kept."""
+        path, limit = os.path.join(self.out, "logs", f"app-{name}.txt"), self.m["x86sim"]["log_lines"]
+        try:
+            with open(path, "rb") as f:
+                lines = sum(block.count(b"\n") for block in iter(lambda: f.read(1 << 20), b""))
+        except OSError:
+            return
+        self.logs[name] = {"file": f"logs/app-{name}.txt", "lines": lines}
+        if lines >= limit:
+            self.logs[name]["cut"] = True
+            self.log(f"{name}: the app logged more than {limit} lines, only the last ones are in logs/app-{name}.txt "
+                     "(manifest x86sim.log_lines)", public=True)
 
     def upright(self, s, result):
         """The Mac runner's `upright`: a portrait capture of a landscape window is turned (with Pillow)."""
@@ -701,7 +716,7 @@ class X86simRun(Host, Run):
     def index_extra(self):
         return {"backend": "x86sim", "x86sim": {"devices": {n: {"device": d, **self.detail.get(d, {})} for n, d in
                                                             getattr(self, "plan", {}).items()},
-                                                "not_honoured": self.notes}}
+                                                "not_honoured": self.notes, "logs": self.logs}}
 
     def shutdown(self):
         try:

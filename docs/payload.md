@@ -36,7 +36,7 @@ Only `app` is required.
 | `max_black` | | A share between 0 and 1, such as `0.8`: a step whose screenshot has more near-black pixels than that fails, even if the app said the screen was ready and stable (a black frame does not move). Checked where the results are collected, with Pillow; without it, `index.json` says so under `not_checked`. |
 | `encrypt_to` | | Path to an RSA public key (PEM). Results are sealed to it. |
 | `quiet` | `false` | With `encrypt_to`: print only timings and counts to the public log. |
-| `x86sim` | `{}` | Only read by the local Linux backend: `{ "skip_env": ["NAME"] }` keeps those variables from the app there, and says so. See [local-linux.md](local-linux.md). |
+| `x86sim` | `{}` | Only read by the local Linux backend: `{ "skip_env": ["NAME"] }` keeps those variables from the app there, and says so; `"log_lines"` (default 1000000) is how many of the app's last log lines are kept. See [local-linux.md](local-linux.md). |
 
 ### Sessions
 
@@ -80,10 +80,16 @@ results/
   "sessions": { "main": { "seconds": 70.3, "done": { "steps": 3 }, "steps": 3, "captured": 3, "status": "passed" } },
   "steps": [
     { "n": 0, "session": "main", "id": "welcome", "file": "main/000-welcome.png",
-      "seconds": 1.4, "capture_seconds": 0.6, "info": { "id": "welcome", "title": "Welcome" } }
+      "seconds": 1.4, "capture_seconds": 0.6, "at": 1765800000.52, "info": { "id": "welcome", "title": "Welcome" } }
   ]
 }
 ```
+
+`seconds` is the time from the previous step's acknowledgement (or from the start of the session) to this step's
+screenshot, `capture_seconds` the screenshot itself, and `at` the Unix time the screenshot was taken: use it to find a
+step in the app's log. On the Mac, `log show` covers the whole run (an hour at least). The logs are not split by step:
+the protocol does not mark them, and x86sim stamps the app's lines with the device's uptime rather than the time of
+day.
 
 With `max_black`, each step also has `black`, its share of near-black pixels, and an `error` when it is over the limit.
 

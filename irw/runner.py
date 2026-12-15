@@ -130,6 +130,7 @@ class Run:
         self.out = os.path.join(self.work, "out") if self.m["encrypt_to"] else out
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.lock = threading.Lock()
+        self.started = time.time()
         self.timings = {}
         self.checks = []      # checks the manifest asked for and that could not be made, said once each
 
@@ -272,9 +273,11 @@ class Run:
 
     def collect_logs(self):
         """The app's logs and crash reports, into logs/."""
+        # the whole run, however long it took (and never less than the hour it always was)
+        last = f"{max(60, int((time.time() - self.started) / 60) + 5)}m"
         for name, udid in getattr(self, "udids", {}).items():
             for i, predicate in enumerate(self.m["logs"]):
-                r = sh("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "60m", "--style", "compact", "--predicate", predicate, timeout=300)
+                r = sh("xcrun", "simctl", "spawn", udid, "log", "show", "--last", last, "--style", "compact", "--predicate", predicate, timeout=300)
                 with open(os.path.join(self.out, "logs", f"app-{name}-{i}.txt"), "w") as f:
                     f.write(r.stdout or r.stderr)
         executable = getattr(self, "executable", "")

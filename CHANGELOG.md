@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- x86sim: the app's log keeps its last million lines instead of 50,000, so a long run no longer loses its first
+  steps. `x86sim.log_lines` in the manifest changes the number; a log that goes over says so, and `index.json` gives
+  each log's length under `x86sim.logs`.
+- On the Mac, `log show` covers the whole run when it lasted more than an hour.
+- Each step has `at`, the time its screenshot was taken, to find it in the app's log.
+
 ## 0.5.0
 
 - A run says how it went in `index.json`: `status` is `passed`, `step-errors` or `incomplete`, for the run and for

@@ -308,7 +308,8 @@ def cmd_session(call):
         result = capture_session(name, signal_dir, out, screenshot, m, report=say, alive=alive)
     finally:
         with open(os.path.join(out, "logs", f"app-{name}.txt"), "w") as f:
-            x("--phone", device, "logs", bundle, "--lines", "50000", timeout=300, out=f)
+            # x86sim hands out the last lines of the app's os_log: enough of them for the whole run (log_lines)
+            x("--phone", device, "logs", bundle, "--lines", str(m["x86sim"]["log_lines"]), timeout=600, out=f)
         x("--phone", device, "terminate", bundle, timeout=60)
     result["launch_to_end"] = round(time.time() - t, 1)
     with open(os.path.join(out, "result.json"), "w") as f:

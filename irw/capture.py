@@ -125,7 +125,7 @@ def capture_session(name, signal_dir, out_dir, screenshot, manifest, rotate=None
             if degrees:
                 rotate(path, degrees)
         steps.append({"n": n, "session": name, "id": step_id, "file": rel if ok else None,
-                      "seconds": round(clock() - previous, 2), "capture_seconds": round(shot, 2), "info": info,
+                      "seconds": round(clock() - previous, 2), "capture_seconds": round(shot, 2), "at": round(t, 2), "info": info,
                       **({} if ok else {"error": "screenshot failed"})})
         report(f"{name} {n:03d}: " + ("captured" if ok else "SCREENSHOT FAILED") + f" in {shot:.1f} s")
         previous = clock()

@@ -105,6 +105,22 @@ class Status(RunCase):
             self.assertEqual(runner.run(self.payload, self.out, backend=FakeRun), runner.CANNOT_START)
 
 
+class MacLogs(unittest.TestCase):
+    def test_log_show_covers_the_whole_run(self):
+        r = object.__new__(runner.Run)
+        r.m, r.udids, r.executable = {"logs": ["process == \"A\""]}, {"main": "UDID"}, ""
+        with tempfile.TemporaryDirectory() as d:
+            r.out = d
+            os.makedirs(os.path.join(d, "logs"))
+            seen = []
+            with mock.patch.object(runner, "sh", lambda *a, **kw: seen.append(a) or mock.Mock(stdout="log", stderr="")):
+                for minutes, last in ((10, "60m"), (100, "105m")):
+                    r.started = runner.time.time() - minutes * 60
+                    r.collect_logs()
+                    self.assertEqual(seen[-1][seen[-1].index("--last") + 1], last)
+            self.assertEqual(Path(d, "logs", "app-main-0.txt").read_text(), "log")
+
+
 class SessionStatus(unittest.TestCase):
     def test_statuses(self):
         shot = {"file": "main/000-a.png"}

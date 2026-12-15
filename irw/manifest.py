@@ -10,6 +10,8 @@ DEFAULT_SIGNALS = {"dir": "Library/IRW", "ready": "ready-{n:03d}.json", "ack": "
 DEFAULT_INFO_KEYS = {"id": "id", "width": "width", "height": "height", "orientation": "orientation", "error": "error"}
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# x86sim keeps the app's os_log in a file and hands out its last lines: enough for a long run's whole log
+LOG_LINES = 1_000_000
 HINGE_COMMAND = re.compile(r"^(angle \d+(\.\d+)?|sweep \d+(\.\d+)? \d+(\.\d+)? \d+|orientation [1-4])$")
 
 
@@ -154,12 +156,15 @@ def validate(raw):
     # what only the local x86sim backend reads (docs/local-linux.md); the Mac ignores it
     local = raw.get("x86sim")
     local = {} if local is None else local
-    if not isinstance(local, dict) or set(local) - {"skip_env"}:
-        raise ManifestError("x86sim: an object with skip_env only")
+    if not isinstance(local, dict) or set(local) - {"skip_env", "log_lines"}:
+        raise ManifestError("x86sim: an object with skip_env and log_lines only")
     skip = local.get("skip_env", [])
     if not isinstance(skip, list) or not all(isinstance(k, str) and ENV_NAME.match(k) for k in skip):
         raise ManifestError("x86sim.skip_env: a list of environment variable names")
-    m["x86sim"] = {"skip_env": list(skip)}
+    lines = local.get("log_lines", LOG_LINES)
+    if not isinstance(lines, int) or isinstance(lines, bool) or not 1000 <= lines <= 100_000_000:
+        raise ManifestError("x86sim.log_lines: how many of the app's last log lines to keep, between 1000 and 100000000")
+    m["x86sim"] = {"skip_env": list(skip), "log_lines": lines}
 
     m["encrypt_to"] = raw.get("encrypt_to")
     if m["encrypt_to"] is not None and not _inside(m["encrypt_to"]):

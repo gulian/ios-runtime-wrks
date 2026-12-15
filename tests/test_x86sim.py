@@ -11,10 +11,13 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import zipfile
 
 from irw import x86sim, x86sim_agent
 from irw.capture import capture_session
+
+from .test_capture import FakeApp, write_png
 from irw.manifest import ManifestError, validate
 from irw.runner import build_index
 
@@ -125,8 +128,10 @@ class Mapping(unittest.TestCase):
         self.assertEqual(x86sim.not_honoured(manifest()), [])
 
     def test_the_manifest_block(self):
-        self.assertEqual(manifest()["x86sim"], {"skip_env": []})
-        for bad in ({"skip_env": "A"}, {"skip_env": ["no spaces"]}, {"other": 1}, []):
+        self.assertEqual(manifest()["x86sim"], {"skip_env": [], "log_lines": 1_000_000})
+        self.assertEqual(manifest(x86sim={"log_lines": 5000})["x86sim"]["log_lines"], 5000)
+        for bad in ({"skip_env": "A"}, {"skip_env": ["no spaces"]}, {"other": 1}, [], {"log_lines": 10}, {"log_lines": True},
+                    {"log_lines": "all"}):
             with self.assertRaises(ManifestError):
                 manifest(x86sim=bad)
 
@@ -346,6 +351,75 @@ class Results(unittest.TestCase):
                                      alive=lambda: "the app is not running (last exit: SIGABRT)", alive_every=0.1)
             self.assertLess(time.time() - t, 5)
             self.assertEqual(result["done"], {"error": "the app is not running (last exit: SIGABRT)"})
+
+
+class FakeDevice:
+    """Stands in for x86sim in the agent's session command: an app that plays its steps in its data container."""
+
+    def __init__(self, root, steps, log_lines=10):
+        self.data, self.steps, self.log_lines, self.calls = os.path.join(root, "data"), steps, log_lines, []
+        os.makedirs(self.data)
+
+    def __call__(self, *args, timeout=0, check=False, out=None):
+        self.calls.append(args)
+        args = args[2:] if args[:1] == ("--phone",) else args
+        if args[0] == "get_app_container":
+            return 0, self.data + "\n"
+        if args[0] == "launch":
+            m = validate({"app": "A.app"})
+            FakeApp(os.path.join(self.data, m["signals"]["dir"]), self.steps, m["signals"]).start()
+            return 0, "launched"
+        if args[0] == "screenshot":
+            write_png(args[1])
+        if args[0] == "logs":
+            out.write("".join(f"{i} line\n" for i in range(self.log_lines)))
+        return 0, ""
+
+
+class AgentSession(unittest.TestCase):
+    def test_a_session_in_the_sandbox_keeps_as_many_log_lines_as_asked(self):
+        saved = x86sim_agent.STATE, x86sim_agent.x
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                x86sim_agent.STATE = os.path.join(d, "state")
+                call = os.path.join(x86sim_agent.STATE, "calls", "c1")
+                os.makedirs(call)
+                with open(os.path.join(call, "call.json"), "w") as f:
+                    json.dump({"device": "phone", "bundle_id": "com.example.a", "session": "main", "env": {"A": "1"},
+                               "manifest": manifest(step_timeout=2, x86sim={"log_lines": 250000})}, f)
+                fake = x86sim_agent.x = FakeDevice(d, [{"id": "home"}, {"id": "list"}])
+                with unittest.mock.patch("builtins.print"):
+                    answer = x86sim_agent.cmd_session("c1")
+                self.assertEqual(answer, {"captured": 2, "steps": 2})
+                logs = [c for c in fake.calls if "logs" in c][0]
+                self.assertEqual(logs[logs.index("--lines") + 1], "250000")
+                self.assertIn("A=1", [c for c in fake.calls if "launch" in c][0])
+                with open(os.path.join(call, "out", "result.json")) as f:
+                    steps = json.load(f)["steps"]
+                self.assertEqual([s["file"] for s in steps], ["main/000-home.png", "main/001-list.png"])
+                self.assertTrue(all(isinstance(s["at"], float) for s in steps))
+            finally:
+                x86sim_agent.STATE, x86sim_agent.x = saved
+
+
+class CutLog(unittest.TestCase):
+    def run_of(self, out, lines):
+        r = object.__new__(x86sim.X86simRun)
+        r.out, r.m, r.logs, r.said = out, manifest(x86sim={"log_lines": 1000}), {}, []
+        r.log = lambda text, public=False: r.said.append(text)
+        os.makedirs(os.path.join(out, "logs"), exist_ok=True)
+        with open(os.path.join(out, "logs", "app-main.txt"), "w") as f:
+            f.write("x\n" * lines)
+        r.check_log("main")
+        return r
+
+    def test_a_log_over_the_limit_is_said_to_be_cut(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_of(d, 999)
+            self.assertEqual((r.logs["main"], r.said), ({"file": "logs/app-main.txt", "lines": 999}, []))
+            r = self.run_of(d, 1026)
+            self.assertTrue(r.logs["main"]["cut"])
+            self.assertIn("x86sim.log_lines", r.said[0])
 
 
 class Docs(unittest.TestCase):
