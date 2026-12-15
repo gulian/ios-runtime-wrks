@@ -45,6 +45,8 @@ open /tmp/results/main
 
 ## Use it with your app
 
+[docs/adopting.md](docs/adopting.md) goes through it step by step, with a manifest to start from. In short:
+
 1. **Teach the app the protocol.** About forty lines; `Autopilot` in [demo/Demo.swift](demo/Demo.swift) is
    the whole thing, and [docs/protocol.md](docs/protocol.md) is the reference. Guard it behind an
    environment variable so it never runs for a user.

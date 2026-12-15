@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- docs/adopting.md: what a second app needs, from the pilot inside it to reading the results.
+- The tests check the documentation's example manifests and the commands and options it mentions.
+
 ## 0.9.0
 
 - `run --rerun <results>` and `submit --rerun <results>` run only the sessions that did not pass in earlier results.
