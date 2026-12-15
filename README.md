@@ -69,6 +69,15 @@ open /tmp/results/main
    waits, downloads the results, then deletes the branch and the artifact.
    [docs/setup.md](docs/setup.md) covers the two secrets the workflow needs.
 
+## Comparing two runs
+
+```sh
+python3 -m irw compare ./results ./reference --ignore 0,0,1,0.05
+```
+
+pairs the screenshots of two results by session and step id and sorts them into identical, near-identical,
+different and missing, as text or JSON. [docs/payload.md](docs/payload.md#comparing-two-runs) has the details.
+
 ## When the app is not public
 
 Artifacts of a public repository can be downloaded by anyone, so a run can **seal** its results. Generate a
@@ -121,7 +130,8 @@ directory out of its sight. Rendering is close to the Mac's, not identical, so t
 - It does not build your app.
 - It does not tap, swipe or type: the app walks through its own screens. If you want black-box UI tests,
   XCUITest is the right tool.
-- It does not compare screenshots. It gives you files with stable names; diff them with whatever you like.
+- It does not judge your screens. It gives you files with stable names, and `irw compare` tells you which ones
+  moved since a reference run; whether a change is right is yours to say.
 - It runs in the Simulator, so no camera, no push notifications, no real performance numbers.
 
 ## Requirements
@@ -129,6 +139,8 @@ directory out of its sight. Rendering is close to the Mac's, not identical, so t
 - Runner side: a macOS runner with Xcode. Nothing to install, the system Python is enough. Or, for local runs,
   a Linux machine set up for x86sim ([docs/local-linux.md](docs/local-linux.md)).
 - Your side: Python 3.9 or later, `git`, `openssl`, and the [GitHub CLI](https://cli.github.com) for `submit`.
+  [Pillow](https://pypi.org/project/pillow/) for `compare` and `max_black`; without it, `compare` only recognises
+  byte-identical files.
 
 ## License
 

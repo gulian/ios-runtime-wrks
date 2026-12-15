@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- `irw compare <run> <reference>`: pairs screenshots by session and step id and says which are identical,
+  near-identical, different or missing, as text or JSON, with a threshold, regions to leave out and an exit code a
+  script can use. Needs Pillow, except to recognise byte-identical files.
+
 ## 0.7.0
 
 - `timing.tsv` next to `index.json`: one line per step with its session, number, id, time, screenshot time, status

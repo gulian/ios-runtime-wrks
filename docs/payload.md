@@ -121,3 +121,27 @@ Each session gets a `status`, and the run the worst of them. `irw run` and `irw 
 `run` exits with 2 when it cannot even start (a manifest error, no backend), `submit` with 3 when some session
 never got a machine ([setup.md](setup.md)). A run that is not `passed` exits with a non-zero code either way:
 anything that only checks for success keeps working.
+
+## Comparing two runs
+
+```sh
+python3 -m irw compare ./results ./reference
+python3 -m irw compare ./results ./reference --ignore 0,0,1,0.05 --session folded --json diff.json
+```
+
+Steps are paired by session and id (the second step of a session with the same id is paired with the second one,
+and so on), so two runs line up even when a step was added or removed. Each pair is:
+
+| Status | Meaning |
+| --- | --- |
+| `identical` | Same pixels. |
+| `near-identical` | At most `--threshold` of the pixels (default 0.002, 0.2 %) differ by more than `--pixel` grey levels (default 24 of 255), once both screenshots are reduced to `--width` pixels across (default 300). |
+| `different` | More than that, or screenshots of different proportions. |
+| `missing` | A step with no screenshot in one of the two (`missing_in` says which). A step that never signalled has no id and is not listed. |
+| `not-compared` | Files that differ, without Pillow to look at them. |
+
+`--ignore x0,y0,x1,y1` leaves out a region, in fractions of the screen (repeatable): a clock, an animated corner, the
+status bar when the reference comes from another backend. Text goes to the console, the most changed first;
+`--json FILE` writes every pair with its share of differing pixels, `--json -` prints only that. `compare` exits
+with 0 when every pair is identical or near-identical, 1 when some are different or missing, 2 when some could not be
+compared or the input is wrong.

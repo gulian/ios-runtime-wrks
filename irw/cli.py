@@ -33,6 +33,19 @@ def main(argv=None):
     c.add_argument("--json", action="store_true", help="every step as JSON: session, n, id, seconds, status, error")
     c.add_argument("--table", action="store_true", help="also write timing.tsv into the results (for results older than 0.7.0)")
 
+    c = sub.add_parser("compare", help="pair the screenshots of two results by session and step id, and say what changed")
+    c.add_argument("run", help="results to check")
+    c.add_argument("reference", help="results to compare them with")
+    c.add_argument("--threshold", type=float, default=0.002, metavar="SHARE",
+                   help="share of differing pixels up to which a pair is near-identical (default: 0.002, 0.2 %%)")
+    c.add_argument("--pixel", type=int, default=24, metavar="LEVEL",
+                   help="grey levels (of 255) a pixel must move by to count as differing (default: 24)")
+    c.add_argument("--width", type=int, default=300, help="width both screenshots are reduced to before comparing (default: 300)")
+    c.add_argument("--ignore", action="append", metavar="X0,Y0,X1,Y1",
+                   help="a region left out, in fractions of the screen, such as 0,0,1,0.05 for the status bar (repeatable)")
+    c.add_argument("--session", action="append", metavar="NAME", help="compare only this session (repeatable)")
+    c.add_argument("--json", metavar="FILE", help="also write the comparison as JSON to FILE; - prints only the JSON")
+
     c = sub.add_parser("x86sim", help="[on Linux] the local devices of the x86sim backend")
     c.add_argument("action", choices=("status", "stop"), help="status: devices, locks, units; stop: stop the devices now if no call holds them")
 
@@ -82,6 +95,9 @@ def main(argv=None):
         elif a.command == "report":
             from . import report
             return report.command(a.results, count=a.slowest, as_json=a.json, write=a.table)
+        elif a.command == "compare":
+            from . import compare
+            return compare.command(a.run, a.reference, a.threshold, a.pixel, a.width, a.ignore, a.session, a.json)
         elif a.command == "x86sim":
             from . import x86sim
             return x86sim.command(a.action)
