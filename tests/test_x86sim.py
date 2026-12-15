@@ -329,13 +329,14 @@ class Results(unittest.TestCase):
         m = manifest(sessions=[{"name": "folded"}, {"name": "open"}])
         results = {"folded": {"seconds": 3.0, "done": {"steps": 1}, "steps": [{"n": 0, "session": "folded", "file": "folded/000-a.png"}]},
                    "open": {"seconds": 4.0, "done": {"steps": 1}, "steps": [{"n": 0, "session": "open", "file": "open/000-a.png"}]}}
-        index, ok = build_index(m, results, {"prepare": 1.0}, {"backend": "x86sim"})
-        self.assertTrue(ok)
-        self.assertEqual(set(index), {"run", "timings", "sessions", "steps", "backend"})
+        index, status = build_index(m, results, {"prepare": 1.0}, {"backend": "x86sim"})
+        self.assertEqual(status, "passed")
+        self.assertEqual(set(index), {"run", "status", "timings", "sessions", "steps", "backend"})
         self.assertEqual([s["file"] for s in index["steps"]], ["folded/000-a.png", "open/000-a.png"])
-        self.assertEqual(index["sessions"]["open"], {"seconds": 4.0, "done": {"steps": 1}, "steps": 1, "captured": 1})
-        _, ok = build_index(m, {"folded": results["folded"]}, {})
-        self.assertFalse(ok)        # a session that never ran fails the run
+        self.assertEqual(index["sessions"]["open"], {"seconds": 4.0, "done": {"steps": 1}, "steps": 1, "captured": 1,
+                                                     "status": "passed"})
+        _, status = build_index(m, {"folded": results["folded"]}, {})
+        self.assertEqual(status, "incomplete")        # a session that never ran
 
     def test_an_app_that_dies_ends_its_session_at_once(self):
         m = manifest(step_timeout=60)

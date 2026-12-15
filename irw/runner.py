@@ -246,8 +246,12 @@ class Run:
             if hinge:
                 hinge.stdin.close()
                 hinge.terminate()
-        self.check_black(result)
+        self.check_steps(result)
         self.results[s["name"]] = result
+
+    def check_steps(self, result):
+        """The checks the manifest asks for on each step, made where the results are collected."""
+        self.check_black(result)
 
     def check_black(self, result):
         """Manifest `max_black`: the steps whose screenshot is almost entirely black fail."""
@@ -285,12 +289,14 @@ class Run:
     def collect(self):
         self.collect_logs()
         extra = {**self.index_extra(), **({"not_checked": self.checks} if self.checks else {})}
-        index, ok = build_index(self.m, getattr(self, "results", {}), self.timings, extra)
+        index, status = build_index(self.m, getattr(self, "results", {}), self.timings, extra)
         with open(os.path.join(self.out, "index.json"), "w") as f:
             json.dump(index, f, ensure_ascii=False, indent=1)
         summary = ", ".join(f"{n}: {v['captured']}/{v['steps']}" for n, v in index["sessions"].items()) or "no session ran"
         self.log(f"captured {summary}", public=True)
-        return ok
+        self.log(f"status: {status}" + "".join(f", {n} {v['status']}" for n, v in index["sessions"].items()
+                                                if v["status"] != status), public=True)
+        return status
 
     def shutdown(self):
         sh("xcrun", "simctl", "shutdown", "all")
@@ -304,17 +310,25 @@ class Run:
 
 
 def build_index(m, results, timings, extra=None):
-    """index.json for a run, and whether the run succeeded. Same layout whatever ran the sessions."""
+    """index.json for a run, and its status (capture.session_status; a session that never ran makes the run
+    incomplete). Same layout whatever ran the sessions."""
     steps = [step for s in m["sessions"] for step in results.get(s["name"], {}).get("steps", [])]
+    statuses = {n: capture.session_status(r, m["info_keys"]["error"]) for n, r in results.items()}
+    status = capture.worst(statuses.values())
+    if len(results) != len(m["sessions"]):
+        status = capture.INCOMPLETE
     index = {
-        "run": os.environ.get("GITHUB_RUN_ID"), "timings": timings,
+        "run": os.environ.get("GITHUB_RUN_ID"), "status": status, "timings": timings,
         "sessions": {n: {"seconds": r["seconds"], "done": r["done"], "steps": len(r["steps"]),
-                         "captured": sum(1 for s in r["steps"] if s.get("file"))} for n, r in results.items()},
+                         "captured": sum(1 for s in r["steps"] if s.get("file")), "status": statuses[n]}
+                     for n, r in results.items()},
         "steps": steps,
         **(extra or {}),
     }
-    ok = len(results) == len(m["sessions"]) and all(capture.session_ok(r, m["info_keys"]["error"]) for r in results.values())
-    return index, ok
+    return index, status
+
+
+CANNOT_START = 2       # exit code when the run could not even start
 
 
 def run(payload, out, only=None, backend=Run):
@@ -322,8 +336,8 @@ def run(payload, out, only=None, backend=Run):
         r = backend(payload, out, only)
     except Exception as e:
         print(f"cannot start: {e}", file=sys.stderr)
-        return 2
-    ok = False
+        return CANNOT_START
+    status = capture.INCOMPLETE
     try:
         r.prepare()
         r.sessions()
@@ -332,7 +346,7 @@ def run(payload, out, only=None, backend=Run):
         r.log(traceback.format_exc())
     finally:
         try:
-            ok = r.collect()
+            status = r.collect()
         finally:
             r.finish()
-    return 0 if ok else 1
+    return capture.EXIT_CODES[status]

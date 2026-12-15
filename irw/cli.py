@@ -3,10 +3,12 @@ import argparse
 import os
 import sys
 
-from . import __version__, client, crypto
+from . import __version__, capture, client, crypto
 from .manifest import ManifestError, load
 
 NO_RUNNER = 3      # submit: some session never got a machine (the others' results, if any, are in --out)
+# submit: the results' status, or the run's conclusion when the runner did not record one; run: capture.EXIT_CODES
+SUBMIT_EXIT = {**capture.EXIT_CODES, "success": 0, "no-runner": NO_RUNNER}
 
 
 def main(argv=None):
@@ -90,7 +92,7 @@ def main(argv=None):
             conclusion = client.submit(a.payload, a.repo, a.remote, a.out, private_key=a.key, runs_on=a.runs_on,
                                        keep_artifact=a.keep_artifact, split=not a.together,
                                        queue_timeout=a.queue_timeout * 60 if a.queue_timeout > 0 else None, only=a.session)
-            return {"success": 0, "no-runner": NO_RUNNER}.get(conclusion, 1)
+            return SUBMIT_EXIT.get(conclusion, capture.EXIT_CODES[capture.INCOMPLETE])
     except client.NoRunner as e:
         print(f"error: {e}", file=sys.stderr)
         return NO_RUNNER

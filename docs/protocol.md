@@ -32,7 +32,8 @@ use it for whatever helps you read the results later.
 
 ## `done.json`
 
-A JSON object, free-form. If it has an `error` key the session counts as failed. Write it with an `error`
+A JSON object, free-form. If it has an `error` key the session counts as `incomplete`
+([payload.md](payload.md#status-and-exit-code)). Write it with an `error`
 as well when the app cannot even start its scenario, so the runner does not wait for nothing.
 
 ## When things go wrong

@@ -75,8 +75,9 @@ results/
 
 ```json
 {
+  "status": "passed",
   "timings": { "prepare": 41.2, "install": 6.0, "sessions": 71.9 },
-  "sessions": { "main": { "seconds": 70.3, "done": { "steps": 3 }, "steps": 3, "captured": 3 } },
+  "sessions": { "main": { "seconds": 70.3, "done": { "steps": 3 }, "steps": 3, "captured": 3, "status": "passed" } },
   "steps": [
     { "n": 0, "session": "main", "id": "welcome", "file": "main/000-welcome.png",
       "seconds": 1.4, "capture_seconds": 0.6, "info": { "id": "welcome", "title": "Welcome" } }
@@ -86,4 +87,16 @@ results/
 
 With `max_black`, each step also has `black`, its share of near-black pixels, and an `error` when it is over the limit.
 
-The run succeeds when every session finished without an error and every step has its screenshot, with no error of its own.
+### Status and exit code
+
+Each session gets a `status`, and the run the worst of them. `irw run` and `irw submit` exit with the run's code:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| 0 | `passed` | Every session finished without an error, every step has its screenshot, no step failed a check. |
+| 4 | `step-errors` | Every session finished and every step has its screenshot, but some step has an `error`: a check failed (`max_black`). The screenshots are all there to look at. |
+| 1 | `incomplete` | Something is missing: a session that never ran, a step without its screenshot (`no signal`, `screenshot failed`), or a session that did not finish (the app wrote an `error` in its done file, stopped signalling, died, or ran into `max_steps`). |
+
+`run` exits with 2 when it cannot even start (a manifest error, no backend), `submit` with 3 when some session
+never got a machine ([setup.md](setup.md)). A run that is not `passed` exits with a non-zero code either way:
+anything that only checks for success keeps working.

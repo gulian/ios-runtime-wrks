@@ -40,8 +40,9 @@ class Jobs(unittest.TestCase):
 class FakeGitHub:
     """Answers the gh calls submit makes. `jobs` is a list of job lists, one per poll; the last one repeats."""
 
-    def __init__(self, jobs, results=()):
+    def __init__(self, jobs, results=(), statuses=None):
         self.jobs, self.results, self.calls, self.polls = list(jobs), results, [], 0
+        self.statuses = statuses or {}      # session: status its runner recorded (none: a runner too old to say)
         self.cancelled = False
 
     def current_jobs(self):
@@ -81,7 +82,8 @@ class FakeGitHub:
             os.makedirs(os.path.join(part, name))
             Path(part, name, "000-home.png").write_bytes(b"png")
             Path(part, "index.json").write_text(json.dumps({
-                "sessions": {name: {"steps": 1, "captured": 1, "seconds": 1.0, "done": {}}},
+                "sessions": {name: {"steps": 1, "captured": 1, "seconds": 1.0, "done": {},
+                                    **({"status": self.statuses[name]} if name in self.statuses else {})}},
                 "steps": [{"n": 0, "session": name, "id": "home", "file": f"{name}/000-home.png"}]}))
         return mock.Mock(returncode=0, stderr="")
 
@@ -141,6 +143,23 @@ class Submit(unittest.TestCase):
         with self.assertRaisesRegex(client.ClientError, "no session named sideways"):
             self.submit(FakeGitHub([[]]), only=["sideways"])
 
+    def test_the_status_of_the_results_decides(self):
+        done = [job("run (folded)", "completed", "failure", "r1"), job("run (unfolded)", "completed", "success", "r2")]
+        fake = FakeGitHub([done], results=["folded", "unfolded"], statuses={"folded": "step-errors", "unfolded": "passed"})
+        self.assertEqual(self.submit(fake), "step-errors")
+        self.assertEqual(json.loads(Path(self.out, "index.json").read_text())["status"], "step-errors")
+
+    def test_a_session_without_results_makes_them_incomplete(self):
+        done = [job("run (folded)", "completed", "success", "r1"), job("run (unfolded)", "completed", "failure", "r2")]
+        fake = FakeGitHub([done], results=["folded"], statuses={"folded": "passed"})
+        self.assertEqual(self.submit(fake), "incomplete")
+
+    def test_results_of_an_older_runner_fall_back_on_the_conclusion(self):
+        done = [job("run (folded)", "completed", "success", "r1"), job("run (unfolded)", "completed", "success", "r2")]
+        fake = FakeGitHub([done], results=["folded", "unfolded"], statuses={"folded": "passed"})
+        self.assertEqual(self.submit(fake), "success")
+        self.assertNotIn("status", json.loads(Path(self.out, "index.json").read_text()))
+
     def test_cli_exit_codes(self):
         def fake_submit(conclusion=None, error=None):
             def f(*a, **kw):
@@ -153,6 +172,9 @@ class Submit(unittest.TestCase):
             self.assertEqual(cli.main(args), 0)
         with mock.patch.object(client, "submit", fake_submit("failure")):
             self.assertEqual(cli.main(args), 1)
+        for status, code in (("passed", 0), ("step-errors", 4), ("incomplete", 1)):
+            with mock.patch.object(client, "submit", fake_submit(status)):
+                self.assertEqual(cli.main(args), code, status)
         with mock.patch.object(client, "submit", fake_submit("no-runner")):
             self.assertEqual(cli.main(args), cli.NO_RUNNER)
         with mock.patch.object(client, "submit", fake_submit(error=client.NoRunner("nothing ran"))), \

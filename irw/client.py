@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from . import crypto
+from . import capture, crypto
 from .manifest import load
 
 PART_SIZE = 90 * 1024 * 1024      # GitHub refuses files over 100 MB
@@ -113,8 +113,10 @@ def _jobs(repo, run_id):
 
 def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-latest", timeout=40 * 60,
            keep_artifact=False, split=True, report=print, queue_timeout=15 * 60, only=None):
-    """Run a payload and put its results in out_dir. Returns the run's conclusion ("success", "failure"…), or
-    "no-runner" when some session never got a machine but others brought results back.
+    """Run a payload and put its results in out_dir. Returns the status of the results (capture.session_status:
+    "passed", "step-errors", "incomplete"), or "no-runner" when some session never got a machine but others brought
+    results back. Results from a runner too old to say their status fall back on the run's conclusion
+    ("success", "failure"…).
 
     queue_timeout: seconds a job may wait for a runner before the run is cancelled (None: wait as long as GitHub
     does). A job already running is let finish first. Raises NoRunner when no session got a machine at all.
@@ -187,7 +189,8 @@ def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-
             else:
                 os.rename(os.path.join(tmp, part), target)
             opened.append((part[len("results-"):], target))
-        merge(opened, out_dir)
+        expected = [s["name"] for s in manifest["sessions"]] if names == ["all"] else names
+        index = merge(opened, out_dir, expected)
         missing = [n for n in names if n != "all" and n not in [p for p, _ in opened]]
         if missing:
             report("no results for: " + ", ".join(missing))
@@ -195,11 +198,18 @@ def submit(payload_dir, repo, remote, out_dir, private_key=None, runs_on="macos-
         artifacts = json.loads(_gh("api", f"repos/{repo}/actions/runs/{run_id}/artifacts"))["artifacts"]
         for a in artifacts:
             _gh("api", "-X", "DELETE", f"repos/{repo}/actions/artifacts/{a['id']}")
-    return "no-runner" if starved else conclusion
+    if starved:
+        return "no-runner"
+    if index.get("status"):
+        report(f"status: {index['status']}")
+        return index["status"]
+    return conclusion
 
 
-def merge(parts, out_dir):
-    """Put the results of several machines, [(name, directory)], together as if one had produced them."""
+def merge(parts, out_dir, expected=None):
+    """Put the results of several machines, [(name, directory)], together as if one had produced them, and return
+    the merged index. Its status is the worst of the sessions' (a session of `expected` with no results makes it
+    incomplete); it is left out when some part comes from a runner that did not record a status."""
     os.makedirs(os.path.join(out_dir, "logs"), exist_ok=True)
     index = {"run": None, "timings": {}, "sessions": {}, "steps": []}
     for name, directory in parts:
@@ -219,8 +229,15 @@ def merge(parts, out_dir):
             source = os.path.join(directory, entry)
             if os.path.isdir(source) and entry != "logs" and not os.path.exists(os.path.join(out_dir, entry)):
                 shutil.move(source, os.path.join(out_dir, entry))
+    statuses = [v.get("status") for v in index["sessions"].values()]
+    if all(statuses):
+        status = capture.worst(statuses)
+        if any(n not in index["sessions"] for n in expected or []):
+            status = capture.INCOMPLETE
+        index = {"run": index["run"], "status": status, **{k: v for k, v in index.items() if k != "run"}}
     with open(os.path.join(out_dir, "index.json"), "w") as f:
         json.dump(index, f, ensure_ascii=False, indent=1)
+    return index
 
 
 def fetch(dest, remote, ref, ssh_key=None):

@@ -168,9 +168,38 @@ def flag_black(result, out_dir, max_share, report=print, measure=None):
     return None
 
 
+PASSED, STEP_ERRORS, INCOMPLETE = "passed", "step-errors", "incomplete"
+# what `irw run` and `irw submit` exit with, by status (docs/payload.md, "Results")
+EXIT_CODES = {PASSED: 0, INCOMPLETE: 1, STEP_ERRORS: 4}
+
+
+def session_status(result, error_key="error"):
+    """How a session went, from best to worst:
+
+    passed       the app finished cleanly, every step it announced has its screenshot, no step failed a check
+    step-errors  the app finished cleanly and every step has its screenshot, but some step failed a check
+                 (a black screen, a time limit)
+    incomplete   a screenshot is missing, or the session did not finish: the app reported an error in its done
+                 file, stopped signalling, died, or ran into max_steps
+    """
+    done = result.get("done")
+    if (not result["steps"] or done is None or "error" in done or error_key in done
+            or not all(s.get("file") for s in result["steps"])):
+        return INCOMPLETE
+    if any(s.get("error") for s in result["steps"]):
+        return STEP_ERRORS
+    return PASSED
+
+
 def session_ok(result, error_key="error"):
     """A session succeeded if the app finished cleanly, every step it announced has its screenshot, and no step
     failed a check."""
-    done = result.get("done")
-    return (bool(result["steps"]) and done is not None and "error" not in done and error_key not in done
-            and all(s.get("file") and not s.get("error") for s in result["steps"]))
+    return session_status(result, error_key) == PASSED
+
+
+def worst(statuses):
+    """The status of a run from those of its sessions (none at all: incomplete)."""
+    statuses = set(statuses)
+    if not statuses or INCOMPLETE in statuses:
+        return INCOMPLETE
+    return STEP_ERRORS if STEP_ERRORS in statuses else PASSED

@@ -54,9 +54,13 @@ since its screenshots are worth keeping.
 
 | Code | Meaning |
 |---|---|
-| 0 | every session ran and succeeded |
-| 1 | the run failed, or a step did (a missing screenshot, an error the app reported) |
+| 0 | `passed`: every session ran and succeeded |
+| 4 | `step-errors`: every screenshot is there, but some step failed a check |
+| 1 | `incomplete`: a missing screenshot, a session that did not finish or did not run, or a run that failed before it had results |
 | 3 | some session never got a machine. If another one ran, its results are in `--out`; `submit --session <name>` runs it again on its own |
+
+The status is the one in the merged `index.json` ([payload.md](payload.md#status-and-exit-code)). Results from a
+runner older than 0.5.0 carry none, and `submit` goes by the run's conclusion: 0 on success, 1 otherwise.
 
 ## What ends up public
 
