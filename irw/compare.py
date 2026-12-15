@@ -6,6 +6,7 @@ Two screenshots are reduced to the same width, in grey; a pixel counts when it d
 (a clock, a status bar) are given as fractions of the screen. Needs Pillow for anything but byte-identical files;
 without it the other pairs are reported as not compared.
 """
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -59,8 +60,28 @@ def difference(a, b, width=300, pixel=24, ignore=()):
     return False, sum(histogram[pixel + 1:]) / (width * height), None
 
 
-def compare(run_dir, reference_dir, threshold=0.002, pixel=24, width=300, ignore=(), sessions=None):
-    """A report: {"counts": {status: n}, "steps": [{session, id, status, share, run, reference, ...}], ...}."""
+def default_jobs():
+    """How many pairs are compared at once by default: one per processor, at most 8."""
+    return max(1, min(8, os.cpu_count() or 1))
+
+
+def judge(pair):
+    """(status, share or None, reason or None) for one pair of files that both exist: pair is (run file, reference
+    file, width, pixel, ignore, threshold, pillow). A plain function of its arguments, so it can run in a worker process."""
+    pa, pb, width, pixel, ignore, threshold, pillow = pair
+    if digest(pa) == digest(pb):
+        return IDENTICAL, 0.0, None
+    if not pillow:
+        return UNKNOWN, None, None
+    same, share, reason = difference(pa, pb, width, pixel, ignore)
+    return (IDENTICAL if same else NEAR if share <= threshold and not reason else DIFFERENT), round(share, 5), reason
+
+
+def compare(run_dir, reference_dir, threshold=0.002, pixel=24, width=300, ignore=(), sessions=None, jobs=1):
+    """A report: {"counts": {status: n}, "steps": [{session, id, status, share, run, reference, ...}], ...}.
+
+    jobs: how many pairs are compared at once, each in a process of its own (decoding two screenshots takes a tenth
+    of a second or more, and a run can have hundreds of them)."""
     run, ref = load(run_dir), load(reference_dir)
     a, b = keyed(run, sessions), keyed(ref, sessions)
     try:
@@ -68,7 +89,7 @@ def compare(run_dir, reference_dir, threshold=0.002, pixel=24, width=300, ignore
         pillow = True
     except ImportError:
         pillow = False
-    steps = []
+    steps, todo = [], []
     for key in list(b) + [k for k in a if k not in b]:
         session, step_id, k = key
         mine, theirs = a.get(key), b.get(key)
@@ -81,17 +102,21 @@ def compare(run_dir, reference_dir, threshold=0.002, pixel=24, width=300, ignore
             pa, pb = os.path.join(run_dir, entry["run"]), os.path.join(reference_dir, entry["reference"])
             if not os.path.isfile(pa) or not os.path.isfile(pb):
                 entry["status"], entry["missing_in"] = MISSING, "run" if not os.path.isfile(pa) else "reference"
-            elif digest(pa) == digest(pb):
-                entry["status"], entry["share"] = IDENTICAL, 0.0
-            elif not pillow:
-                entry["status"] = UNKNOWN
             else:
-                same, share, reason = difference(pa, pb, width, pixel, ignore)
-                entry["share"] = round(share, 5)
-                entry["status"] = IDENTICAL if same else NEAR if share <= threshold and not reason else DIFFERENT
-                if reason:
-                    entry["reason"] = reason
+                todo.append((entry, (pa, pb, width, pixel, tuple(ignore), threshold, pillow)))
         steps.append(entry)
+    pairs = [p for _, p in todo]
+    if jobs > 1 and len(pairs) > 1:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=min(jobs, len(pairs))) as pool:
+            verdicts = list(pool.map(judge, pairs, chunksize=max(1, len(pairs) // (4 * jobs))))
+    else:
+        verdicts = [judge(p) for p in pairs]
+    for (entry, _), (status, share, reason) in zip(todo, verdicts):
+        entry["status"] = status
+        if share is not None:
+            entry["share"] = share
+        if reason:
+            entry["reason"] = reason
     counts = {s: sum(1 for e in steps if e["status"] == s) for s in ORDER}
     return {"run": run_dir, "reference": reference_dir, "threshold": threshold, "pixel": pixel, "width": width,
             "ignore": [list(r) for r in ignore], "pillow": pillow, "counts": counts, "steps": steps}
@@ -130,14 +155,15 @@ def parse_region(value):
     return r
 
 
-def command(run_dir, reference_dir, threshold, pixel, width, ignore, sessions, as_json):
+def command(run_dir, reference_dir, threshold, pixel, width, ignore, sessions, as_json, jobs=1):
     """Exit code: 0 when every pair is identical or nearly so, 1 when some differ or are missing, 2 when some could
     not be compared (no Pillow) or the input is wrong."""
     try:
-        if not 0 <= threshold < 1 or not 0 <= pixel < 255 or width < 8:
-            raise ValueError("--threshold is a share between 0 and 1, --pixel a level between 0 and 254, --width 8 or more")
+        if not 0 <= threshold < 1 or not 0 <= pixel < 255 or width < 8 or jobs < 1:
+            raise ValueError("--threshold is a share between 0 and 1, --pixel a level between 0 and 254, --width 8 or more, "
+                             "--jobs 1 or more")
         regions = [parse_region(r) for r in ignore or []]
-        result = compare(run_dir, reference_dir, threshold, pixel, width, regions, sessions)
+        result = compare(run_dir, reference_dir, threshold, pixel, width, regions, sessions, jobs)
     except (ValueError, ResultsError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

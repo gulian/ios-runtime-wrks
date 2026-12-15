@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- `irw compare --jobs N` compares that many pairs at once, each in a process of its own; by default one per
+  processor, at most 8. Comparing two runs of 338 screenshots went from 37 s to 6 s on a 24-thread machine.
+
 ## 0.9.1
 
 - docs/adopting.md: what a second app needs, from the pilot inside it to reading the results.

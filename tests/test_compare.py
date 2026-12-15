@@ -111,6 +111,8 @@ class Compare(unittest.TestCase):
             ("open", "same", screen(color=(239, 240, 240))),             # re-encoded, invisibly different
         ])
         r = compare.compare(self.run_dir, self.ref, ignore=[(0, 0, 1, 0.05)])
+        # pairs compared side by side, in worker processes, give the same report in the same order
+        self.assertEqual(compare.compare(self.run_dir, self.ref, ignore=[(0, 0, 1, 0.05)], jobs=3), r)
         got = {(e["session"], e["id"]): e for e in r["steps"]}
         self.assertEqual(got["main", "same"]["status"], "identical")
         self.assertEqual(got["main", "speck"]["status"], "near-identical")
@@ -140,6 +142,8 @@ class Compare(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("not readable results", text)
         code, text = self.cli("--ignore", "0,0,1")
+        self.assertEqual(code, 2)
+        code, text = self.cli("--jobs", "0")
         self.assertEqual(code, 2)
 
 

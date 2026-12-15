@@ -163,6 +163,7 @@ and so on), so two runs line up even when a step was added or removed. Each pair
 
 `--ignore x0,y0,x1,y1` leaves out a region, in fractions of the screen (repeatable): a clock, an animated corner, the
 status bar when the reference comes from another backend. Text goes to the console, the most changed first;
-`--json FILE` writes every pair with its share of differing pixels, `--json -` prints only that. `compare` exits
+`--json FILE` writes every pair with its share of differing pixels, `--json -` prints only that. `--jobs N` compares
+that many pairs at once, each in a process of its own (default: one per processor, at most 8). `compare` exits
 with 0 when every pair is identical or near-identical, 1 when some are different or missing, 2 when some could not be
 compared or the input is wrong.

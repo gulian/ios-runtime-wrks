@@ -65,6 +65,8 @@ def main(argv=None):
                    help="a region left out, in fractions of the screen, such as 0,0,1,0.05 for the status bar (repeatable)")
     c.add_argument("--session", action="append", metavar="NAME", help="compare only this session (repeatable)")
     c.add_argument("--json", metavar="FILE", help="also write the comparison as JSON to FILE; - prints only the JSON")
+    c.add_argument("--jobs", type=int, default=None, metavar="N",
+                   help="pairs compared at once, each in a process of its own (default: one per processor, at most 8)")
 
     c = sub.add_parser("x86sim", help="[on Linux] the local devices of the x86sim backend")
     c.add_argument("action", choices=("status", "stop"), help="status: devices, locks, units; stop: stop the devices now if no call holds them")
@@ -127,7 +129,8 @@ def main(argv=None):
             return capture.EXIT_CODES[index["status"]]
         elif a.command == "compare":
             from . import compare
-            return compare.command(a.run, a.reference, a.threshold, a.pixel, a.width, a.ignore, a.session, a.json)
+            return compare.command(a.run, a.reference, a.threshold, a.pixel, a.width, a.ignore, a.session, a.json,
+                                   compare.default_jobs() if a.jobs is None else a.jobs)
         elif a.command == "x86sim":
             from . import x86sim
             return x86sim.command(a.action)
