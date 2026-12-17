@@ -41,6 +41,11 @@ sessions run in parallel.
 3. **One lock per device.** A second call waits and says who holds the device and since when. The lock goes away
    with its process, even if it is killed.
 4. A device that is already up is reused. Otherwise it boots and the status bar is frozen at 9:41, as on the Mac.
+   The wait for the home screen tells a device that is late from one that is stuck: a device that draws, however
+   slowly, has 15 minutes; one that has drawn no frame after `BOOT_NO_FRAME_SECONDS` (120) is stopped and started
+   again, once. The run says so (`restarted once (no frame)` in the device's line and in `index.json`), and stops
+   with an error if the second start draws nothing either. I once waited the full 15 minutes on a device that never
+   drew a frame; the next cold boot took 28 s.
 5. Foldables: the session's `hinge` commands are played at the home screen, before the app is launched. Unfolding
    over a running app leaves the inner screen black, so a device that has to change pose is restarted first. The
    screenshot must change size and must not be black before the app goes on it.

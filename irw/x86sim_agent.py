@@ -183,12 +183,40 @@ def cmd_prune(keep):
     return {}
 
 
-def cmd_boot_finish(device, status_bar, wait_s="900"):
-    """After `x86sim start`: wait for the home screen, then the settings the Mac runner also applies."""
+def frame_of(text):
+    """The sequence number of the frame `x86sim wait` last measured, or None when the device had drawn none.
+
+    A wait that ends without what it waited for prints either `no frame`, or the measure of the newest frame as a
+    JSON object (`{"bright": 0.2, "dark": 0.1, "sat": 30.1, "seq": 412}`)."""
+    lines = text.strip().splitlines()
+    try:
+        return json.loads(lines[-1]).get("seq") if lines and lines[-1].startswith("{") else None
+    except ValueError:
+        return None
+
+
+def cmd_boot_finish(device, status_bar, wait_s="900", no_frame_s="120", slice_s="15"):
+    """After `x86sim start`: wait for the home screen, then the settings the Mac runner also applies.
+
+    The wait goes by slices, and after each one the device is either drawing or not. A device that boots draws
+    long before its home screen is up, so one that has drawn nothing after `no_frame_s` is not late, it is stuck:
+    the answer says so ({"home": false}) and the caller restarts it. A device that draws keeps all of `wait_s`."""
     t = time.time()
-    code, text = x("--phone", device, "wait", "home", wait_s, timeout=int(wait_s) + 60)
-    if code != 0:
-        raise RuntimeError(f"{device} did not reach the home screen: {text.strip()[-300:]}")
+    drawn = False
+    while True:
+        asked = time.time()
+        code, text = x("--phone", device, "wait", "home", slice_s, timeout=int(slice_s) + 60)
+        if code == 0:
+            break
+        waited = time.time() - t
+        drawn = drawn or frame_of(text) is not None
+        said = text.strip()[-300:]
+        if not drawn and waited >= float(no_frame_s):
+            return {"home": False, "seconds": round(waited, 1), "said": said}
+        if waited >= float(wait_s):
+            raise RuntimeError(f"{device} did not reach the home screen in {round(waited)} s: {said}")
+        if time.time() - asked < 1:     # an answer that did not wait (the device is not there yet): no busy loop
+            time.sleep(2)
     if status_bar == "1":
         x("--phone", device, "status_bar", "override", "--time", "9:41", "--batteryState", "charged", "--batteryLevel", "100",
           "--wifiBars", "3", "--cellularMode", "notSupported")
@@ -196,7 +224,7 @@ def cmd_boot_finish(device, status_bar, wait_s="900"):
     x("--phone", device, "spawn", "defaults", "write", "com.apple.Preferences", "DidShowContinuousPathIntroduction", "-bool", "true", timeout=60)
     for domain in ("com.apple.keyboard.preferences", "com.apple.keyboard.ContinuousPath"):
         x("--phone", device, "spawn", "defaults", "write", domain, "KeyboardContinuousPathEnabled", "-bool", "false", timeout=60)
-    return {"home_seconds": round(time.time() - t, 1)}
+    return {"home": True, "home_seconds": round(time.time() - t, 1)}
 
 
 def screen_size(device, name):

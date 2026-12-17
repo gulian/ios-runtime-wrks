@@ -41,6 +41,7 @@ DEFAULTS = {
     "GUARD_UNIT": "irw-x86sim-guard",
     "START_MIN_AVAILABLE_MB": "8192",
     "IDLE_MINUTES": "15",
+    "BOOT_NO_FRAME_SECONDS": "120",
     "IDLE_STOP": "/usr/local/sbin/irw-x86sim-idle-stop",
     "IDLE_UNIT": "irw-x86sim-idle",
     "LOCK_DIR": "/var/lib/irw-x86sim/locks",
@@ -553,14 +554,24 @@ class X86simRun(Host, Run):
         self.timings["stage"] = round(time.time() - t, 1)
 
     def boot(self, d):
-        self.available_wait()
-        self.x86sim("stop", d, timeout=300)
-        unit = self.free_unit(d)
-        r = subprocess.run(sandbox(self.cfg, [self.cfg["X86SIM"], "start", d], unit=unit, wait=False, keep_alive=True,
-                                   hide=self.hide), capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if r.returncode != 0:
-            raise RuntimeError(f"{d}: cannot start its unit {unit}: {r.stderr.strip()}")
-        return self.agent("boot-finish", d, "1" if self.m["status_bar"] else "0")
+        """Start the device and wait for its home screen. A device that draws nothing is restarted, once."""
+        limit = self.cfg["BOOT_NO_FRAME_SECONDS"]
+        for restarted in (False, True):
+            self.available_wait()
+            self.x86sim("stop", d, timeout=300)
+            unit = self.free_unit(d)
+            r = subprocess.run(sandbox(self.cfg, [self.cfg["X86SIM"], "start", d], unit=unit, wait=False, keep_alive=True,
+                                       hide=self.hide), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if r.returncode != 0:
+                raise RuntimeError(f"{d}: cannot start its unit {unit}: {r.stderr.strip()}")
+            answer = self.agent("boot-finish", d, "1" if self.m["status_bar"] else "0", "900", limit)
+            if answer["home"]:
+                return {**answer, "restarted": restarted}
+            if not restarted:
+                self.log(f"{d}: no frame {answer['seconds']:g} s after its start ({answer['said'] or 'nothing said'}), "
+                         "restarting it once", public=True)
+        raise RuntimeError(f"{d}: no frame after a restart either, {answer['seconds']:g} s after its second start "
+                           f"(BOOT_NO_FRAME_SECONDS={limit}): {answer['said']}")
 
     def free_unit(self, d):
         """A unit name to boot the device in. x86sim leaves helpers shared by every device (the GPU helper,
@@ -615,8 +626,8 @@ class X86simRun(Host, Run):
             if not self.m["status_bar"]:
                 self.x86sim("--phone", d, "status_bar", "clear", timeout=120)
         else:
-            self.boot(d)
-            detail["boot"] = f"cold {round(time.time() - t, 1)} s"
+            booted = self.boot(d)
+            detail["boot"] = f"cold {round(time.time() - t, 1)} s" + (", restarted once (no frame)" if booted["restarted"] else "")
             state = self.agent("state", "-", d)["devices"][d]
             angle = state.get("angle")
         if foldable and (abs((angle or 0) - want) >= 1 or not warm and s["hinge"]):

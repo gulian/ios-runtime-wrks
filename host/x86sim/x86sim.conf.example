@@ -29,6 +29,10 @@ START_MIN_AVAILABLE_MB=8192
 # Devices stay up between runs and stop after this many minutes without one.
 IDLE_MINUTES=15
 
+# A device that has drawn no frame this many seconds after its start is stopped and started again, once. A cold
+# boot reaches the home screen in 30 to 45 s on a 12-core desktop, and draws well before that.
+BOOT_NO_FRAME_SECONDS=120
+
 # The pinned x86sim release and its checksum (from the release's SHA256SUMS). Change both together.
 X86SIM_VERSION=0.13.1
 X86SIM_SHA256=6265556cdfb652a0ef803bad0913399bff5a14c46b630c879009668227d8e60b

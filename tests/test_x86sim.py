@@ -402,6 +402,105 @@ class AgentSession(unittest.TestCase):
                 x86sim_agent.STATE, x86sim_agent.x = saved
 
 
+class BootingDevice:
+    """Stands in for x86sim during a boot: each `wait home S` takes S seconds of a clock of its own and says what the
+    device shows then, `no frame`, the measure of a frame, or the home screen (exit 0)."""
+
+    def __init__(self, first_frame_at=None, home_at=None):
+        self.first_frame_at, self.home_at, self.now, self.calls = first_frame_at, home_at, 0.0, []
+
+    def __call__(self, *args, timeout=0, check=False, out=None):
+        self.calls.append(args)
+        args = args[2:] if args[:1] == ("--phone",) else args
+        if args[:2] != ("wait", "home"):
+            return 0, ""
+        end = self.now + float(args[2])
+        if self.home_at is not None and self.home_at <= end:
+            self.now = max(self.now, self.home_at)
+            return 0, json.dumps({"bright": 0.2, "dark": 0.0, "sat": 30.0, "seq": 400}) + "\n"
+        self.now = end
+        if self.first_frame_at is not None and self.first_frame_at <= end:
+            return 1, json.dumps({"bright": 0.0, "dark": 1.0, "sat": 0.0, "seq": 27}) + "\n"
+        return 1, "no frame\n"
+
+    def boot(self, *args):
+        saved = x86sim_agent.x
+        x86sim_agent.x = self
+        try:
+            with unittest.mock.patch.object(x86sim_agent.time, "time", lambda: self.now), \
+                 unittest.mock.patch.object(x86sim_agent.time, "sleep", lambda s: setattr(self, "now", self.now + s)):
+                return x86sim_agent.cmd_boot_finish("phone", "0", *args)
+        finally:
+            x86sim_agent.x = saved
+
+    def waits(self):
+        return [c for c in self.calls if "wait" in c]
+
+
+class Boot(unittest.TestCase):
+    def test_a_device_that_boots_is_waited_for_by_slices(self):
+        device = BootingDevice(first_frame_at=8, home_at=37)
+        self.assertEqual(device.boot(), {"home": True, "home_seconds": 37.0})
+        self.assertEqual([c[-1] for c in device.waits()], ["15", "15", "15"])
+        self.assertTrue(any("defaults" in c for c in device.calls))        # the settings come after the home screen
+
+    def test_a_device_that_draws_nothing_is_given_up_early(self):
+        device = BootingDevice()
+        answer = device.boot()
+        self.assertEqual(answer, {"home": False, "seconds": 120.0, "said": "no frame"})
+        self.assertFalse(any("defaults" in c for c in device.calls))
+
+    def test_a_slow_device_that_draws_keeps_its_whole_wait(self):
+        # its first frame comes before the limit, its home screen long after: late, not stuck
+        device = BootingDevice(first_frame_at=100, home_at=400)
+        self.assertEqual(device.boot(), {"home": True, "home_seconds": 400.0})
+        device = BootingDevice(first_frame_at=100)
+        with self.assertRaisesRegex(RuntimeError, r"did not reach the home screen in 900 s: \{.*\"seq\": 27\}"):
+            device.boot()
+
+    def test_the_limits_are_arguments(self):
+        device = BootingDevice()
+        self.assertEqual(device.boot("900", "30", "10")["seconds"], 30.0)
+        self.assertEqual(len(device.waits()), 3)
+
+    def test_what_the_wait_says_about_frames(self):
+        self.assertEqual(x86sim_agent.frame_of('{"bright":0.157,"dark":0.019,"sat":29.817,"seq":3433}\n'), 3433)
+        for text in ("no frame\n", "", "x86sim: no device phone\n", "{broken\n", "no answer in 75 s"):
+            self.assertIsNone(x86sim_agent.frame_of(text), text)
+
+    def run_with(self, answers):
+        """An X86simRun whose device answers boot-finish with `answers`, in order."""
+        r = object.__new__(x86sim.X86simRun)
+        r.cfg, r.m, r.hide, r.said, r.started = dict(x86sim.DEFAULTS), manifest(), [], [], []
+        r.log = lambda text, public=False: r.said.append((text, public))
+        r.available_wait = lambda: True
+        r.x86sim = lambda *args, timeout=0: (0, "")
+        r.free_unit = lambda d: f"unit-{d}"
+        r.agent = lambda command, *args: (r.started.append(args), answers.pop(0))[1]
+        return r
+
+    def boot(self, r):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with unittest.mock.patch.object(x86sim, "sandbox", return_value=["true"]), \
+             unittest.mock.patch.object(x86sim.subprocess, "run", return_value=done):
+            return r.boot("phone")
+
+    def test_a_device_without_a_frame_is_restarted_once(self):
+        stuck = {"ok": True, "home": False, "seconds": 120.0, "said": "no frame"}
+        home = {"ok": True, "home": True, "home_seconds": 31.0}
+        r = self.run_with([dict(home)])
+        self.assertEqual(self.boot(r), {**home, "restarted": False})
+        self.assertEqual((r.said, r.started), ([], [("phone", "1", "900", "120")]))
+        r = self.run_with([dict(stuck), dict(home)])
+        self.assertEqual(self.boot(r), {**home, "restarted": True})
+        self.assertEqual(r.said, [("phone: no frame 120 s after its start (no frame), restarting it once", True)])
+        self.assertEqual(len(r.started), 2)
+        r = self.run_with([dict(stuck), dict(stuck), dict(home)])
+        with self.assertRaisesRegex(RuntimeError, "phone: no frame after a restart either, 120 s after its second start"):
+            self.boot(r)
+        self.assertEqual(len(r.started), 2)        # never a third start
+
+
 class CutLog(unittest.TestCase):
     def run_of(self, out, lines):
         r = object.__new__(x86sim.X86simRun)

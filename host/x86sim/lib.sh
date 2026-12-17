@@ -22,6 +22,7 @@ GUARD=/usr/local/sbin/irw-x86sim-guard
 GUARD_UNIT=irw-x86sim-guard
 START_MIN_AVAILABLE_MB=8192
 IDLE_MINUTES=15
+BOOT_NO_FRAME_SECONDS=120
 IDLE_STOP=/usr/local/sbin/irw-x86sim-idle-stop
 IDLE_UNIT=irw-x86sim-idle
 LOCK_DIR=/var/lib/irw-x86sim/locks

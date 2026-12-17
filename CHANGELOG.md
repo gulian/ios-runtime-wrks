@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- x86sim: a device that draws no frame after its start is given up after `BOOT_NO_FRAME_SECONDS` (120 s) instead of
+  15 minutes, stopped and started again, once. A device that draws but has not reached its home screen yet keeps the
+  15 minutes. The restart is printed and recorded in `index.json`; a second start without a frame ends the run with
+  an error.
+
 ## 0.10.0
 
 - `irw compare --jobs N` compares that many pairs at once, each in a process of its own; by default one per
